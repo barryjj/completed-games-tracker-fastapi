@@ -1392,13 +1392,23 @@ window.cgtPsnReviewDecisions = function () {
       i.disabled = name !== 'custom';
       if (name === 'custom') i.value = r.ends[k] ? toIso(r.ends[k]) : '';
     });
-    function half(k, word) {
-      return '<span class="cgt-rangepick__half" data-end="' + k + '" title="Change the ' + word + ' date">' +
-        (r.ends[k] ? show(r.ends[k]) : 'Any') + '</span>';
+    // Built from nodes, never an HTML string, so no text is parsed as markup.
+    function span(text, attrs) {
+      var s = document.createElement('span');
+      s.textContent = text;
+      Object.keys(attrs).forEach(function (a) { s.setAttribute(a, attrs[a]); });
+      return s;
     }
-    r.box.querySelector('.cgt-rangepick__label').innerHTML = name === 'custom' ?
-      half(0, 'start') + ' <span aria-hidden="true">→</span> ' + half(1, 'end') :
-      r.pop.querySelector('[data-range="' + name + '"]').textContent;
+    function half(k, word) {
+      return span(r.ends[k] ? show(r.ends[k]) : 'Any',
+        { 'class': 'cgt-rangepick__half', 'data-end': String(k), title: 'Change the ' + word + ' date' });
+    }
+    var label = r.box.querySelector('.cgt-rangepick__label');
+    if (name === 'custom') {
+      label.replaceChildren(half(0, 'start'), ' ', span('→', { 'aria-hidden': 'true' }), ' ', half(1, 'end'));
+    } else {
+      label.textContent = r.pop.querySelector('[data-range="' + name + '"]').textContent;
+    }
     closeRange(true);
     r.range.dispatchEvent(new Event('change', { bubbles: true }));  // Remember filters
     r.range.dispatchEvent(new CustomEvent('cgt-range', { bubbles: true }));  // refetch
