@@ -363,6 +363,8 @@ the same format from JS after that).
   primary-button fill, today a mauve ring. Click the month title to pick a
   month, then again for a year. Arrow keys move the day, Enter picks, Esc
   closes (without closing a modal under it).
+- A default of today comes from `cgtDate.todayIso()` when it's used, never
+  from a date rendered into the page: the desktop app keeps pages open for days.
 - Fill one from script with `cgtDate.set(id, "2026-11-18")`; `id` is the hidden
   input's, and change fires on it when the value moves.
 

@@ -331,6 +331,16 @@ def test_no_native_date_controls_left(client, db_session):
     assert 'value="Mar 9, 2015"' in html
 
 
+def test_log_completion_reset_reads_today_from_the_clock(client, db_session):
+    """The form's reset used the date the page was rendered with, so a page
+    left open past midnight offered yesterday until a full reload."""
+    _signup_and_login(client)
+    html = client.get("/completions").text
+    reset = html.split("function resetCompletionForm()", 1)[1].split("\n}", 1)[0]
+    assert "cgtDate.set('completed-at-input', cgtDate.todayIso());" in reset
+    assert datetime.date.today().isoformat() not in reset
+
+
 def test_log_completion(client, db_session):
     token = _signup_and_login(client)
     user = models.User.__new__(models.User)

@@ -224,7 +224,7 @@ function resetCompletionForm() {
   document.getElementById('edit-completion-id').value = '';
   document.getElementById('library-entry-id').value = '';
   document.getElementById('game-search-input').value = '';
-  cgtDate.set('completed-at-input', '{{ today }}');
+  cgtDate.set('completed-at-input', cgtDate.todayIso());  // not the render's date: the page may be days old
   document.getElementById('playthroughs-input').value = '1';
   document.getElementById('notes-input').value = '';
   document.getElementById('game-search-results').innerHTML = '';

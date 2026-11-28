@@ -1497,5 +1497,9 @@ window.cgtPsnReviewDecisions = function () {
     // Fill a field from script by its id (the hidden input's), e.g. when the
     // Log completion modal is opened to edit an existing record.
     set: function (id, iso) { var f = field(document.getElementById(id)); if (f) setDate(f, fromIso(iso)); },
+    // Today on this machine's clock, as ISO. Pages stay open for days in the
+    // desktop app, so a default "today" is read when it's used, never baked
+    // into the page when it was rendered.
+    todayIso: function () { return toIso(today()); },
   };
 })();
