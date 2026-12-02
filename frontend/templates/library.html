@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/_select_toggle.html" import select_toggle %}
 {% block title %}Library{% endblock %}
 
 {% block content %}
@@ -106,18 +107,15 @@
 
 
 <div id="lib-view-drawer" class="d-flex align-items-center gap-2 flex-wrap mb-3">
-  <div class="btn-group btn-group-sm" role="group" aria-label="View mode">
+  <div class="btn-group btn-group-sm cgt-view-group" role="group" aria-label="View mode">
     <button type="button" class="btn btn-surface {% if view_mode == 'list'   %}active{% endif %}" data-view-mode="list"   title="List view">≡</button>
     <button type="button" class="btn btn-surface {% if view_mode == 'grid_v' %}active{% endif %}" data-view-mode="grid_v" title="Grid (vertical covers)">▦</button>
     <button type="button" class="btn btn-surface {% if view_mode == 'grid_h' %}active{% endif %}" data-view-mode="grid_h" title="Grid (horizontal covers)">▭</button>
+    {# Bulk mode (#234; #175 for the edit) — list view only. Reveals the row
+       checkboxes and the footer's action bar. Switching view mode reloads the
+       page, so the server-rendered hidden flag is always right. #}
+    {{ select_toggle("lib-select-toggle", "cgtBulkToggleSelect()", hidden=(view_mode != 'list')) }}
   </div>
-  {# Bulk-select mode — list view only, same as import review. Reveals the
-     per-row checkboxes and the action bar so a property can be applied across
-     many entries at once (#175). Switching view mode reloads the page, so the
-     server-rendered hidden flag is always right. #}
-  <button type="button" id="lib-select-toggle" class="btn btn-sm btn-surface"
-          {% if view_mode != 'list' %}hidden{% endif %}
-          onclick="cgtBulkToggleSelect()">Select</button>
   {# Grid-only sliders / borderless. Hidden in list mode via [hidden]. #}
   <div class="cgt-grid-controls d-flex align-items-center gap-2 flex-wrap"
        {% if view_mode == 'list' %}hidden{% endif %}>
@@ -581,7 +579,9 @@ window.cgtBulkToggleSelect = function() {
   if (!body) return;
   if (body.classList.contains('cgt-select-mode')) { cgtBulkExitSelect(); return; }
   body.classList.add('cgt-select-mode');
-  document.getElementById('lib-select-toggle').classList.add('active');
+  var toggle = document.getElementById('lib-select-toggle');
+  toggle.classList.add('active');
+  toggle.setAttribute('aria-pressed', 'true');
   document.getElementById('lib-bulk-bar').hidden = false;
   cgtBulkSync();
 };
@@ -593,7 +593,7 @@ window.cgtBulkExitSelect = function() {
     body.querySelectorAll('.cgt-bulk-check:checked').forEach(function(cb) { cb.checked = false; });
   }
   var btn = document.getElementById('lib-select-toggle');
-  if (btn) btn.classList.remove('active');
+  if (btn) { btn.classList.remove('active'); btn.setAttribute('aria-pressed', 'false'); }
   var bar = document.getElementById('lib-bulk-bar');
   if (bar) bar.hidden = true;
 };

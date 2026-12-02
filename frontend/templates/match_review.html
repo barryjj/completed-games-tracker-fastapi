@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/_select_toggle.html" import select_toggle %}
 {% block title %}Match Review{% endblock %}
 
 {% block content %}
@@ -21,14 +22,15 @@
   {% endfor %}
 </div>
 
-{# The same on every tab. Bulk mode reveals the row checkboxes; what it does
-   lives in the footer, as on the other review pages. #}
+{# The same on every tab. Bulk mode (#234, the view group's last segment)
+   reveals the row checkboxes; what it does lives in the footer, as on the
+   other review pages. #}
 <div class="d-flex align-items-center gap-2 flex-wrap mb-3">
-  <div class="btn-group btn-group-sm" role="group" id="view-toggle">
+  <div class="btn-group btn-group-sm cgt-view-group" role="group" id="view-toggle">
     <button type="button" class="btn btn-surface" id="btn-list-view" onclick="cgtSetView('list')" title="List view">≡</button>
     <button type="button" class="btn btn-surface" id="btn-card-view" onclick="cgtSetView('card')" title="Card view">▦</button>
+    {{ select_toggle("match-bulk-toggle", "cgtToggleBulk()") }}
   </div>
-  <button type="button" id="match-bulk-toggle" class="btn btn-sm btn-surface" onclick="cgtToggleBulk()">Bulk mode</button>
 </div>
 
 {# Reload when scan job completes — full navigation so scripts re-execute #}
@@ -318,7 +320,9 @@ document.addEventListener('DOMContentLoaded', function () {
     const on = force === undefined ? !list.classList.contains('cgt-bulk-on') : force;
     list.classList.toggle('cgt-bulk-on', on);
     document.getElementById('match-bulk-bar').hidden = !on;
-    document.getElementById('match-bulk-toggle').classList.toggle('active', on);
+    const toggle = document.getElementById('match-bulk-toggle');
+    toggle.classList.toggle('active', on);
+    toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
     if (!on) list.querySelectorAll('.cgt-row-cb').forEach(cb => { cb.checked = false; });
     cgtRowCheck();
   };

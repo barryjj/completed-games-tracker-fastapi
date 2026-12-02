@@ -3249,7 +3249,7 @@ def test_match_review_list_shows_what_confirm_produces(client, db_session):
 
     # The footer is the same on every tab: Scan for matches always, bulk
     # actions behind Bulk mode, and Clear only where there is something to clear.
-    assert "Scan for matches" in body and "Bulk mode" in body and "Confirm selected" in body
+    assert "Scan for matches" in body and 'id="match-bulk-toggle"' in body and "Confirm selected" in body
     assert "Clear selected" not in body and "Show dismissed" not in body and "Merge all high-confidence" not in body
 
 
@@ -4834,3 +4834,46 @@ def test_confirmed_and_dismissed_import_rows_open_the_same_pane(client, db_sessi
     pending = next(c for c in candidates("Gunstar Super Heroes") if c.status == "pending")
     pane = client.get(f"/tools/import/{pending.id}/preview").text
     assert f"/tools/import/{pending.id}/confirm" in pane and "1 importing" in pane
+
+
+def _view_group_holding(html, toggle_id):
+    """The view toggle group that contains toggle_id, or None."""
+    for m in re.finditer(r'<div class="btn-group btn-group-sm cgt-view-group"', html):
+        group = html[m.start() : html.index("</div>", m.start())]
+        if f'id="{toggle_id}"' in group:
+            return group
+    return None
+
+
+def test_bulk_mode_is_the_view_groups_icon_on_every_page(client, db_session):
+    """#234: one Bulk mode control everywhere -- the "Select rows" icon at the
+    end of the view toggle group. It used to be a text button that sat in a
+    different place on each page, and was called "Select" on Library."""
+    from backend.pages_common import templates
+
+    _signup_and_login(client)
+    pages = {
+        "/library": "lib-select-toggle",
+        "/tools/import/review": "import-select-toggle",
+        "/tools/match-review": "match-bulk-toggle",
+    }
+    for url, toggle_id in pages.items():
+        html = client.get(url).text
+        group = _view_group_holding(html, toggle_id)
+        assert group is not None, url
+        assert 'title="Select rows" aria-label="Select rows" aria-pressed="false"' in group, url
+        assert ">Bulk mode<" not in html and ">Select</button>" not in html, url
+    # PSN review needs a PSN account to render; its toggle is the same macro.
+    psn = open(templates.env.loader.searchpath[0] + "/psn_review.html").read()
+    assert 'select_toggle("psn-select-toggle"' in psn and ">Bulk mode<" not in psn
+
+
+def test_import_review_dismissed_keeps_bulk_mode_without_a_view_toggle(client, db_session):
+    """Dismissed has no card view but does have Bulk mode, so the view buttons
+    hide on their own rather than taking the whole group with them."""
+    _signup_and_login(client)
+    group = _view_group_holding(client.get("/tools/import/review?tab=dismissed").text, "import-select-toggle")
+    assert group is not None
+    assert 'title="List view" hidden>' in group and 'title="Card view" hidden>' in group
+    assert 'onclick="importToggleSelect()">' in group  # the toggle itself shows
+    assert '<div class="btn-group btn-group-sm cgt-view-group" role="group" id="import-view-toggle">' in group  # group not hidden

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/_select_toggle.html" import select_toggle %}
 {% block title %}Import Review{% endblock %}
 
 {% block content %}
@@ -56,15 +57,14 @@
   <input type="hidden" name="tab" value="{{ tab }}">
   <input type="hidden" name="view" id="import-view-field" value="{{ view }}">
   <div class="d-flex align-items-center gap-2 flex-wrap mb-3">
-    <div class="btn-group btn-group-sm" role="group" id="import-view-toggle" {% if tab != 'add_to_existing' %}hidden{% endif %}>
-      <button type="button" class="btn btn-surface{% if view == 'list' %} active{% endif %}" onclick="importSetView('list')" title="List view">&equiv;</button>
-      <button type="button" class="btn btn-surface{% if view == 'card' %} active{% endif %}" onclick="importSetView('card')" title="Card view">&#9638;</button>
+    {# Only Add to existing has a card view, but Dismissed has Bulk mode (#234,
+       the group's last segment), so the view buttons hide on their own and the
+       group goes when nothing in it shows (.cgt-view-group). #}
+    <div class="btn-group btn-group-sm cgt-view-group" role="group" id="import-view-toggle">
+      <button type="button" class="btn btn-surface cgt-view-btn{% if view == 'list' %} active{% endif %}" onclick="importSetView('list')" title="List view"{% if tab != 'add_to_existing' %} hidden{% endif %}>&equiv;</button>
+      <button type="button" class="btn btn-surface cgt-view-btn{% if view == 'card' %} active{% endif %}" onclick="importSetView('card')" title="Card view"{% if tab != 'add_to_existing' %} hidden{% endif %}>&#9638;</button>
+      {{ select_toggle("import-select-toggle", "importToggleSelect()", hidden=(tab not in ('add_to_existing', 'dismissed') or view != 'list')) }}
     </div>
-    {# Bulk mode: reveals row checkboxes; the footer holds the actions that
-       operate on the selection. #}
-    <button type="button" id="import-select-toggle" class="btn btn-sm btn-surface"
-            {% if tab not in ('add_to_existing', 'dismissed') or view != 'list' %}hidden{% endif %}
-            onclick="importToggleSelect()">Bulk mode</button>
     <input id="import-search" name="q" type="search" class="form-control form-control-sm" placeholder="Search title…" style="max-width:220px" value="{{ q }}" autocomplete="off">
     {% include "partials/_import_filter_selects.html" %}
     {# Each tab holds its own filters while you are on this page; this box only
@@ -212,7 +212,9 @@ window.importToggleSelect = function() {
   if (!table) return;
   if (table.classList.contains('import-select-mode')) { importExitSelect(); return; }
   table.classList.add('import-select-mode');
-  document.getElementById('import-select-toggle').classList.add('active');
+  var toggle = document.getElementById('import-select-toggle');
+  toggle.classList.add('active');
+  toggle.setAttribute('aria-pressed', 'true');
   document.getElementById('import-bulk-bar').hidden = false;
   importBulkSync();
 };
@@ -224,7 +226,7 @@ window.importExitSelect = function() {
     table.querySelectorAll('.import-bulk-check:checked').forEach(function(cb) { cb.checked = false; });
   }
   var btn = document.getElementById('import-select-toggle');
-  if (btn) btn.classList.remove('active');
+  if (btn) { btn.classList.remove('active'); btn.setAttribute('aria-pressed', 'false'); }
   var bar = document.getElementById('import-bulk-bar');
   if (bar) bar.hidden = true;
 };
@@ -288,8 +290,7 @@ window.importSwitchTab = function(button, tab) {
   var hiddenTab = document.querySelector('#import-filters-form input[name="tab"]');
   if (hiddenTab) hiddenTab.value = tab;
   cgtImportRemember('tab', tab);
-  var toggle = document.getElementById('import-view-toggle');
-  if (toggle) toggle.hidden = tab !== 'add_to_existing';
+  document.querySelectorAll('#import-view-toggle .cgt-view-btn').forEach(function(b) { b.hidden = tab !== 'add_to_existing'; });
   var selectToggle = document.getElementById('import-select-toggle');
   if (selectToggle) selectToggle.hidden = tab !== 'add_to_existing' && tab !== 'dismissed';
   // Each tab's bulk bar holds that tab's decisions: Clear on Dismissed, the
@@ -303,7 +304,7 @@ window.importSwitchTab = function(button, tab) {
   } else if (hiddenView) {
     var saved = localStorage.getItem(IMPORT_VIEW_KEY) || 'list';
     hiddenView.value = saved;
-    document.querySelectorAll('#import-view-toggle button').forEach(function(b, i) {
+    document.querySelectorAll('#import-view-toggle .cgt-view-btn').forEach(function(b, i) {
       b.classList.toggle('active', (i === 0 && saved === 'list') || (i === 1 && saved === 'card'));
     });
   }
@@ -318,7 +319,7 @@ window.importSetView = function(mode) {
   if (mode !== 'list') importExitSelect();
   var hiddenView = document.getElementById('import-view-field');
   if (hiddenView) hiddenView.value = mode;
-  document.querySelectorAll('#import-view-toggle button').forEach(function(b, i) {
+  document.querySelectorAll('#import-view-toggle .cgt-view-btn').forEach(function(b, i) {
     b.classList.toggle('active', (i === 0 && mode === 'list') || (i === 1 && mode === 'card'));
   });
   htmx.trigger('#import-filters-form', 'submit-view');
@@ -397,8 +398,9 @@ document.addEventListener('htmx:afterSwap', function(e) {
 
 // Restore the user's last view choice for Add to existing on page load.
 (function restoreImportView() {
-  var toggle = document.getElementById('import-view-toggle');
-  if (!toggle || toggle.hidden) return;
+  // Only Add to existing has a card view; its view buttons hide on other tabs.
+  var listBtn = document.querySelector('#import-view-toggle .cgt-view-btn');
+  if (!listBtn || listBtn.hidden) return;
   var saved = localStorage.getItem(IMPORT_VIEW_KEY);
   var hiddenView = document.getElementById('import-view-field');
   if (saved && hiddenView && saved !== hiddenView.value) {

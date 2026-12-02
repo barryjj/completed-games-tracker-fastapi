@@ -429,6 +429,26 @@ pool. An explicit query param always beats a stored value. `q` is never
 persisted on any page — a remembered search string is surprising in a way a
 remembered platform or sort is not.
 
+### Bulk mode toggle (#234)
+```jinja
+{% from "partials/_select_toggle.html" import select_toggle %}
+<div class="btn-group btn-group-sm cgt-view-group" role="group">
+  …list / grid buttons…
+  {{ select_toggle("lib-select-toggle", "cgtBulkToggleSelect()", hidden=(view_mode != 'list')) }}
+</div>
+```
+Every page with bulk mode (Library, Import review, PSN review, Match review)
+uses this one control: a checklist icon as the **last segment of the view
+toggle group**, labelled "Select rows", pressed (`.active`, `aria-pressed`)
+while row checkboxes show. Bulk mode is list-only, so it belongs with the view
+controls; never a text button out in the filters. Its actions go in the sticky
+footer (below).
+
+Hide segments individually, never the whole group: `.cgt-view-group` rounds the
+first and last segments that show and drops the group when none do. Scripts
+that repaint the view buttons select `.cgt-view-btn` (or their own ids), not
+every button in the group.
+
 ### Long-list pages: actions go in the sticky footer
 
 Library, Completions, Import review and PSN review all use

@@ -4066,3 +4066,20 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-sort-quiet:hover { background-color: transparent; color: var(--ctp-text); }
 .cgt-sort-quiet:focus { background-color: transparent; }
 .cgt-sort-quiet:focus:not(:focus-visible) { border-color: transparent; box-shadow: none; }
+
+/* View toggle groups (#234): list/grid buttons plus Bulk mode's icon
+   (partials/_select_toggle.html) as the last segment. Segments hide on their
+   own (no card view on a tab, no bulk mode in grid view), and Bootstrap's
+   corners follow position, not visibility, so a hidden last segment left the
+   group squared off. Round the first and last segments that actually show,
+   and drop the group when nothing in it does. */
+.cgt-view-group:not(:has(> .btn:not([hidden]))) { display: none; }
+.cgt-view-group > .btn:not([hidden]) { border-radius: 0; }
+.cgt-view-group > .btn:not([hidden]):not(.btn:not([hidden]) ~ .btn) {
+  margin-left: 0;
+  border-top-left-radius: var(--bs-btn-border-radius); border-bottom-left-radius: var(--bs-btn-border-radius);
+}
+.cgt-view-group > .btn:not([hidden]):not(:has(~ .btn:not([hidden]))) {
+  border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius);
+}
+.cgt-select-toggle svg { vertical-align: -2px; }

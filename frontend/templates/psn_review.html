@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "partials/_select_toggle.html" import select_toggle %}
 {% block title %}PSN Review{% endblock %}
 
 {% block content %}
@@ -46,12 +47,17 @@
     {# Decided renders one shape only — an outcome and an undo — so the view
        toggle has nothing to switch there. A control that does nothing when
        clicked is worse than an absent one. #}
-    <div class="btn-group btn-group-sm" role="group" id="psn-view-toggle"
+    {# Bulk mode (#234) is the group's last segment: row checkboxes, with the
+       actions in the footer. List view only -- the card stack shows one row at
+       a time -- and cross-play only, since played-only rows take three
+       different actions rather than one. #}
+    <div class="btn-group btn-group-sm cgt-view-group" role="group" id="psn-view-toggle"
          {% if kind == "decided" %}hidden{% endif %}>
-      <button type="button" class="btn btn-surface{% if view == 'list' %} active{% endif %}"
+      <button type="button" class="btn btn-surface cgt-view-btn{% if view == 'list' %} active{% endif %}"
               onclick="psnSetView('list')" title="List view">&equiv;</button>
-      <button type="button" class="btn btn-surface{% if view == 'card' %} active{% endif %}"
+      <button type="button" class="btn btn-surface cgt-view-btn{% if view == 'card' %} active{% endif %}"
               onclick="psnSetView('card')" title="Card view">&#9638;</button>
+      {{ select_toggle("psn-select-toggle", "psnToggleSelect()", hidden=(view != 'list' or kind != 'cross_play')) }}
     </div>
     {% include "partials/_psn_platform_select.html" %}
     <input id="psn-search" name="q" type="search" class="form-control form-control-sm"
@@ -64,13 +70,6 @@
       <input class="form-check-input" type="checkbox" id="psn-remember-filters">
       <label class="form-check-label text-secondary" for="psn-remember-filters"><small>Remember filters</small></label>
     </div>
-    {# Bulk mode: reveals row checkboxes; the bar below holds the actions that
-       operate on the selection. List view only — the card stack shows one row
-       at a time, so there is nothing to select across. Cross-play only, since
-       played-only rows take three different actions rather than one. #}
-    <button type="button" id="psn-select-toggle" class="btn btn-sm btn-surface"
-            {% if view != 'list' or kind != 'cross_play' %}hidden{% endif %}
-            onclick="psnToggleSelect()">Bulk mode</button>
   </div>
 </form>
 
@@ -351,7 +350,9 @@ window.psnToggleSelect = function() {
   if (!table) return;
   if (table.classList.contains('psn-select-mode')) { psnExitSelect(); return; }
   table.classList.add('psn-select-mode');
-  document.getElementById('psn-select-toggle').classList.add('active');
+  var toggle = document.getElementById('psn-select-toggle');
+  toggle.classList.add('active');
+  toggle.setAttribute('aria-pressed', 'true');
   document.getElementById('psn-bulk-bar').hidden = false;
   psnBulkSync();
 };
@@ -363,7 +364,7 @@ window.psnExitSelect = function() {
     table.querySelectorAll('.psn-bulk-check:checked').forEach(function(cb) { cb.checked = false; });
   }
   var btn = document.getElementById('psn-select-toggle');
-  if (btn) btn.classList.remove('active');
+  if (btn) { btn.classList.remove('active'); btn.setAttribute('aria-pressed', 'false'); }
   var bar = document.getElementById('psn-bulk-bar');
   if (bar) bar.hidden = true;
 };
@@ -622,7 +623,7 @@ document.addEventListener('htmx:afterSwap', function(e) {
   if (e.target && e.target.id === 'psn-review-content') {
     // Repaint the toggle's active state — the buttons live outside the swap.
     var view = document.getElementById('psn-view-field').value;
-    var btns = document.querySelectorAll('#psn-view-toggle .btn');
+    var btns = document.querySelectorAll('#psn-view-toggle .cgt-view-btn');
     if (btns.length === 2) {
       btns[0].classList.toggle('active', view === 'list');
       btns[1].classList.toggle('active', view === 'card');
