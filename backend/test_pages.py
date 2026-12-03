@@ -4877,3 +4877,20 @@ def test_import_review_dismissed_keeps_bulk_mode_without_a_view_toggle(client, d
     assert 'title="List view" hidden>' in group and 'title="Card view" hidden>' in group
     assert 'onclick="importToggleSelect()">' in group  # the toggle itself shows
     assert '<div class="btn-group btn-group-sm cgt-view-group" role="group" id="import-view-toggle">' in group  # group not hidden
+
+
+def test_bulk_actions_leave_bulk_mode_on(client, db_session):
+    """Confirming or dismissing a batch used to switch bulk mode off, dropping
+    you back to the plain list after every batch. The actions no longer exit
+    it; the pages re-enter it after the list refreshes."""
+    from backend.pages_common import templates
+
+    src = templates.env.loader.searchpath[0]
+    psn = open(src + "/psn_review.html").read()
+    imp = open(src + "/import_review.html").read()
+    lib = open(src + "/library.html").read()
+    assert "psnExitSelect(); if(event.detail.successful)" not in psn
+    assert "if (psnBulkOn && toggle && !toggle.hidden) psnEnterSelect();" in psn
+    assert "importExitSelect(); if(event.detail.successful)" not in imp
+    assert "if (!importBulkOn) return;" in imp and "if (!psnBulkOn) return;" in psn
+    assert "sessionStorage.setItem('cgt-lib-bulk', '1')" in lib

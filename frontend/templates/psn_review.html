@@ -93,14 +93,14 @@
           hx-confirm="Confirm the selected games? Library entries are created for each ticked platform."
           hx-swap="none"
           hx-disabled-elt="this"
-          hx-on::after-request="psnClearActedDrafts(); psnExitSelect(); if(event.detail.successful){ htmx.trigger('#psn-review-filters','submit'); }">Confirm selected</button>
+          hx-on::after-request="psnClearActedDrafts(); if(event.detail.successful){ htmx.trigger('#psn-review-filters','submit'); }">Confirm selected</button>
   <button type="button" id="psn-bulk-dismiss" class="btn btn-sm btn-surface" disabled
           hx-post="/tools/psn-review/bulk-dismiss"
           hx-vals='js:{keys: psnCheckedKeys()}'
           hx-confirm="Dismiss the selected games? Nothing is added to your library."
           hx-swap="none"
           hx-disabled-elt="this"
-          hx-on::after-request="psnClearActedDrafts(); psnExitSelect(); if(event.detail.successful){ htmx.trigger('#psn-review-filters','submit'); }">Dismiss selected</button>
+          hx-on::after-request="psnClearActedDrafts(); if(event.detail.successful){ htmx.trigger('#psn-review-filters','submit'); }">Dismiss selected</button>
   </div>
   <button type="button" id="psn-back-to-top"
           class="btn btn-surface btn-sm"
@@ -345,19 +345,42 @@ function cgtHydrateWhenReady(cards, idx) {
 }
 
 // ─── Bulk-select mode ──────────────────────────────────────────────────
-window.psnToggleSelect = function() {
+// psnBulkOn is the mode, kept apart from the table's class because the table
+// is replaced by every refresh. Confirm/Dismiss selected used to switch it off,
+// which dropped you out of bulk mode after every batch; now only the toggle,
+// or a view/tab without bulk mode, ends it (see the htmx:afterSwap handler).
+var psnBulkOn = false;
+
+function psnEnterSelect() {
   var table = document.getElementById('psn-review-table');
   if (!table) return;
-  if (table.classList.contains('psn-select-mode')) { psnExitSelect(); return; }
   table.classList.add('psn-select-mode');
   var toggle = document.getElementById('psn-select-toggle');
   toggle.classList.add('active');
   toggle.setAttribute('aria-pressed', 'true');
   document.getElementById('psn-bulk-bar').hidden = false;
   psnBulkSync();
+}
+
+// After any refresh settles: a new table comes back without the mode's class,
+// so put it back -- or end the mode if this list has no bulk mode.
+document.addEventListener('htmx:afterSettle', function() {
+  if (!psnBulkOn) return;
+  var toggle = document.getElementById('psn-select-toggle');
+  var table = document.getElementById('psn-review-table');
+  if (!toggle || toggle.hidden || !table) psnExitSelect();
+  else if (!table.classList.contains('psn-select-mode')) psnEnterSelect();
+});
+
+window.psnToggleSelect = function() {
+  if (!document.getElementById('psn-review-table')) return;
+  if (psnBulkOn) { psnExitSelect(); return; }
+  psnBulkOn = true;
+  psnEnterSelect();
 };
 
 window.psnExitSelect = function() {
+  psnBulkOn = false;
   var table = document.getElementById('psn-review-table');
   if (table) {
     table.classList.remove('psn-select-mode');
@@ -653,7 +676,8 @@ document.addEventListener('htmx:afterSwap', function(e) {
     // re-evaluated for the tab that just rendered.
     var viewToggle = document.getElementById('psn-view-toggle');
     if (viewToggle) viewToggle.hidden = (kind === 'decided');
-    psnExitSelect();
+    // Still in bulk mode after a batch or a search, as long as this list has it.
+    if (psnBulkOn && toggle && !toggle.hidden) psnEnterSelect(); else psnExitSelect();
   }
 });
 

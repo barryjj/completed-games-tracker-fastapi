@@ -574,6 +574,14 @@ document.addEventListener('click', function(e) {
 // checkboxes, the sticky bar tracks the count, and Edit opens a modal whose
 // fields all default to "keep".
 
+// After a bulk edit's reload (cgtSubmitBulkEdit), pick bulk mode back up.
+document.addEventListener('DOMContentLoaded', function() {
+  var again = false;
+  try { again = sessionStorage.getItem('cgt-lib-bulk') === '1'; sessionStorage.removeItem('cgt-lib-bulk'); } catch (e) {}
+  var toggle = document.getElementById('lib-select-toggle');
+  if (again && toggle && !toggle.hidden) cgtBulkToggleSelect();
+});
+
 window.cgtBulkToggleSelect = function() {
   var body = document.getElementById('library-tbody');
   if (!body) return;
@@ -646,7 +654,9 @@ window.cgtSubmitBulkEdit = function(btn) {
   }).then(function(r) {
     btn.disabled = false;
     if (!r.ok) return r.text().then(function(t) { alert(t.replace(/<[^>]*>/g, '').trim() || 'Bulk edit failed.'); });
-    // Reload so every surface reflects the change (rows, badges, counts).
+    // Reload so every surface reflects the change (rows, badges, counts), and
+    // come back in bulk mode: being dropped out after every edit was jarring.
+    try { sessionStorage.setItem('cgt-lib-bulk', '1'); } catch (e) {}
     window.location.reload();
   }).catch(function() { btn.disabled = false; });
 };

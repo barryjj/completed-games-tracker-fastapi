@@ -123,28 +123,28 @@
             hx-confirm="Confirm the selected candidates? Their completions will be logged against the matched library entries."
             hx-swap="none"
             hx-disabled-elt="this"
-            hx-on::after-request="importExitSelect(); if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Confirm selected</button>
+            hx-on::after-request="if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Confirm selected</button>
     <button type="button" id="import-bulk-dismiss" {% if tab == 'dismissed' %}hidden {% endif %}class="import-bulk-pending btn btn-sm btn-surface" disabled
             hx-post="/tools/import/dismiss-bulk"
             hx-vals='js:{ids: importCheckedIds()}'
             hx-confirm="Dismiss the selected candidates? They stay dismissed until their date, clears or notes change in your sheet."
             hx-swap="none"
             hx-disabled-elt="this"
-            hx-on::after-request="importExitSelect(); if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Dismiss selected</button>
+            hx-on::after-request="if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Dismiss selected</button>
     <button type="button" id="import-bulk-delete" {% if tab == 'dismissed' %}hidden {% endif %}class="import-bulk-pending btn btn-sm btn-surface" disabled
             hx-post="/tools/import/delete-bulk"
             hx-vals='js:{ids: importCheckedIds()}'
             hx-confirm="Delete the selected candidates? The next upload will offer them again."
             hx-swap="none"
             hx-disabled-elt="this"
-            hx-on::after-request="importExitSelect(); if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Delete selected</button>
+            hx-on::after-request="if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Delete selected</button>
     <button type="button" id="import-bulk-clear" {% if tab != 'dismissed' %}hidden {% endif %}class="import-bulk-dismissed btn btn-sm btn-surface" disabled
             hx-post="/tools/import/delete-bulk"
             hx-vals='js:{ids: importCheckedIds()}'
             hx-confirm="Clear the selected dismissed rows? The next upload will offer them again."
             hx-swap="none"
             hx-disabled-elt="this"
-            hx-on::after-request="importExitSelect(); if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Clear selected</button>
+            hx-on::after-request="if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Clear selected</button>
   </div>
   {# Page-level operations — used rarely, so they live down here instead of
      hovering in the header. #}
@@ -207,19 +207,42 @@ function cgtHydrateWhenReady(cards, idx) {
 // Checkboxes live in the markup but only display while #import-table has
 // .import-select-mode; the Select button toggles it so normal review stays
 // checkbox-free. Confirm posts the checked ids, then refreshes the tab.
-window.importToggleSelect = function() {
+// importBulkOn is the mode, kept apart from the table's class because the
+// table is replaced by every refresh. The bulk actions used to switch it off,
+// dropping you out after every batch; now the toggle, a tab switch or card
+// view ends it, and a refresh of the same list keeps it.
+var importBulkOn = false;
+
+function importEnterSelect() {
   var table = document.getElementById('import-table');
   if (!table) return;
-  if (table.classList.contains('import-select-mode')) { importExitSelect(); return; }
   table.classList.add('import-select-mode');
   var toggle = document.getElementById('import-select-toggle');
   toggle.classList.add('active');
   toggle.setAttribute('aria-pressed', 'true');
   document.getElementById('import-bulk-bar').hidden = false;
   importBulkSync();
+}
+
+window.importToggleSelect = function() {
+  if (!document.getElementById('import-table')) return;
+  if (importBulkOn) { importExitSelect(); return; }
+  importBulkOn = true;
+  importEnterSelect();
 };
 
+// After any refresh settles: a new table comes back without the mode's class,
+// so put it back -- or end the mode if this list has no bulk mode.
+document.addEventListener('htmx:afterSettle', function() {
+  if (!importBulkOn) return;
+  var toggle = document.getElementById('import-select-toggle');
+  var table = document.getElementById('import-table');
+  if (!toggle || toggle.hidden || !table) importExitSelect();
+  else if (!table.classList.contains('import-select-mode')) importEnterSelect();
+});
+
 window.importExitSelect = function() {
+  importBulkOn = false;
   var table = document.getElementById('import-table');
   if (table) {
     table.classList.remove('import-select-mode');
