@@ -407,6 +407,12 @@ function _initToast(el) {
   el.dataset.cgtInited = '1';
   var t = new bootstrap.Toast(el, { delay: 6000 });
   el.addEventListener('hidden.bs.toast', function() { el.remove(); });
+  // The markup arrives with .show so it is visible even if this never runs.
+  // But Bootstrap's show() starts from "hidden": on a toast that is already
+  // opaque it faded it OUT to its starting point and then back in -- a flicker
+  // on every toast. Hide it first (this runs before the browser paints the
+  // insert) so show() is one clean fade-in from nothing.
+  el.classList.remove('show');
   t.show();
 }
 

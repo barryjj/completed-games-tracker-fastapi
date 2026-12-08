@@ -4930,6 +4930,16 @@ def test_review_actions_hide_their_rows_on_the_click(client, db_session):
     assert "rows.forEach(function(r) { r.hidden = false; });" in js  # a failure brings them back
 
 
+def test_toasts_fade_in_once_rather_than_out_and_back(client, db_session):
+    """Toast markup arrives with .show; Bootstrap's show() on an already-opaque
+    toast faded it out to its start state and back in -- a flicker on every
+    toast. The init drops .show first so show() is a single fade-in."""
+    js = open("frontend/static/js/app.js").read()
+    init = js[js.index("function _initToast(el)") :]
+    init = init[: init.index("\n}\n")]
+    assert init.index("el.classList.remove('show');") < init.index("t.show();")
+
+
 def test_import_row_actions_say_what_they_did_in_a_toast(client, db_session):
     """The row is gone the moment you click, so the response carries a toast
     and no row markup -- its empty main content removes the hidden row."""
