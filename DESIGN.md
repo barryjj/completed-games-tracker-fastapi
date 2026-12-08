@@ -449,6 +449,22 @@ first and last segments that show and drops the group when none do. Scripts
 that repaint the view buttons select `.cgt-view-btn` (or their own ids), not
 every button in the group.
 
+A batch leaves bulk mode on: the page re-enters it after the list refreshes.
+
+### Rows leave on the click
+```jinja
+<button … data-cgt-hides="#psn-row-{{ r.key }}" hx-post="…/confirm" …>Confirm</button>
+<button … data-cgt-hides="#psn-review-table tbody tr:has(.psn-bulk-check:checked)" …>Dismiss selected</button>
+```
+Any action that takes rows out of a review list (confirm, dismiss, delete,
+clear, reopen, and their bulk versions) names those rows in `data-cgt-hides`.
+app.js hides them the moment the request goes out, after any `hx-confirm`.
+The response says what happened in a **toast** and swaps nothing visible in;
+never a "done" row that retires itself later, which moved the table twice per
+click. If the request fails the rows come back with an error toast; a 404
+means already dealt with, so they stay gone. Card stacks keep their own
+dealing animation and don't use this.
+
 ### Long-list pages: actions go in the sticky footer
 
 Library, Completions, Import review and PSN review all use

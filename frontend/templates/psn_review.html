@@ -88,6 +88,7 @@
      reliably on swap-none responses, which froze import review's buttons
      mid-flight. hx-vals js: reads the ticked platforms at click time. #}
   <button type="button" id="psn-bulk-confirm" class="btn btn-sm btn-primary" disabled
+          data-cgt-hides="#psn-review-table tbody tr:has(.psn-bulk-check:checked)"
           hx-post="/tools/psn-review/bulk-confirm"
           hx-vals='js:{selections: psnCheckedSelections()}'
           hx-confirm="Confirm the selected games? Library entries are created for each ticked platform."
@@ -95,6 +96,7 @@
           hx-disabled-elt="this"
           hx-on::after-request="psnClearActedDrafts(); if(event.detail.successful){ htmx.trigger('#psn-review-filters','submit'); }">Confirm selected</button>
   <button type="button" id="psn-bulk-dismiss" class="btn btn-sm btn-surface" disabled
+          data-cgt-hides="#psn-review-table tbody tr:has(.psn-bulk-check:checked)"
           hx-post="/tools/psn-review/bulk-dismiss"
           hx-vals='js:{keys: psnCheckedKeys()}'
           hx-confirm="Dismiss the selected games? Nothing is added to your library."
@@ -458,19 +460,6 @@ function psnSetView(view) {
     '; Max-Age=31536000; Path=/; SameSite=Lax';
   htmx.trigger('#psn-review-filters', 'submit');
 }
-
-// A decided row says what happened, then gets out of the way. Leaving them in
-// place turns the queue into a list of things you already dealt with, which is
-// what you end up reading past to find the ones you haven't.
-document.addEventListener('htmx:afterSwap', function(e) {
-  var row = e.target && e.target.matches && e.target.matches('[data-retire]') ? e.target : null;
-  if (!row) return;
-  setTimeout(function() {
-    row.style.transition = 'opacity .3s ease';
-    row.style.opacity = '0';
-    setTimeout(function() { row.remove(); }, 300);
-  }, 1600);
-});
 
 // ── Windowed infinite scroll ─────────────────────────────────────────────
 // Every page APPENDED, so by the end of a 900-row queue the DOM held all of

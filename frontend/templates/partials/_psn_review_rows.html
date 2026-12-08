@@ -130,6 +130,7 @@
   <td class="align-middle text-end">
     <div class="btn-group btn-group-sm">
       <button type="button" class="btn btn-primary btn-sm"
+              data-cgt-hides="#psn-row-{{ r.key }}"
               hx-post="/tools/psn-review/{{ r.key }}/confirm"
               hx-include="#psn-opts-{{ r.key }} input:checked"
               hx-target="#psn-row-{{ r.key }}"
@@ -146,6 +147,7 @@
         <li><a class="dropdown-item" href="#"
                onclick="psnOpenEdit('{{ r.key }}'); return false;">Edit</a></li>
         <li><a class="dropdown-item" href="#"
+               data-cgt-hides="#psn-row-{{ r.key }}"
                hx-post="/tools/psn-review/{{ r.key }}/dismiss"
                hx-target="#psn-row-{{ r.key }}"
                hx-swap="outerHTML"

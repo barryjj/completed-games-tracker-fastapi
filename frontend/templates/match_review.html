@@ -91,17 +91,20 @@
 {% macro result_actions(c) %}
 {% if c.status == 'pending' %}
 <button class="btn btn-sm btn-primary"
+        data-cgt-hides="#list-row-{{ c.id }}"
         hx-post="/tools/match-review/{{ c.id }}/merge" hx-swap="none"
         hx-on::after-request="if (event.detail.successful) cgtRowDone('{{ c.id }}')">Confirm</button>
 <div class="cgt-result-row__secondary">
   <button class="btn btn-sm btn-surface" onclick="openCandidatePreview({{ c.id }})">Preview</button>
   <button class="btn btn-sm btn-surface"
+          data-cgt-hides="#list-row-{{ c.id }}"
           hx-post="/tools/match-review/{{ c.id }}/skip" hx-swap="none"
           hx-vals='{"note": "Not a match"}'
           hx-on::after-request="if (event.detail.successful) cgtRowDone('{{ c.id }}')">Not a match</button>
 </div>
 {% else %}
 <button class="btn btn-sm btn-surface"
+        data-cgt-hides="#list-row-{{ c.id }}"
         hx-post="/tools/match-review/{{ c.id }}/clear" hx-swap="none"
         hx-on::after-request="if (event.detail.successful) cgtRowDone('{{ c.id }}')">Clear</button>
 {% endif %}
@@ -354,13 +357,32 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // fetch, not htmx.ajax: its promise doesn't settle reliably on swap-none
   // responses, which froze import review's bulk buttons.
+  //
+  // Every selected row hides on the click, not one at a time as its answer
+  // lands -- that dropped rows out of the list in a ragged stagger. A row
+  // whose request fails comes back; one toast sums the batch up.
   window.cgtBulk = function(action) {
     const ids = Array.from(document.querySelectorAll('#candidate-list .cgt-row-cb:checked')).map(cb => cb.dataset.id);
+    if (!ids.length) return;
     const body = action === 'skip' ? new URLSearchParams({ note: 'Not a match' }) : undefined;
+    ids.forEach(id => { const row = document.getElementById('list-row-' + id); if (row) row.hidden = true; });
+    let done = 0;
     Promise.all(ids.map(id =>
       fetch('/tools/match-review/' + id + '/' + action, { method: 'POST', body: body })
-        .then(r => { if (r.ok && ACTIVE_TAB !== 'several') cgtListRowDone(id); })
-    )).then(() => { if (ACTIVE_TAB === 'several') window.location.reload(); });
+        .then(r => r.ok, () => false)
+        .then(ok => {
+          if (ok) { done++; if (ACTIVE_TAB !== 'several') cgtListRowDone(id); return; }
+          const row = document.getElementById('list-row-' + id);
+          if (row) row.hidden = false;
+        })
+    )).then(() => {
+      const verb = { merge: 'confirmed', skip: 'marked not a match', clear: 'cleared' }[action] || 'done';
+      const failed = ids.length - done;
+      cgtToast(done + ' ' + (done === 1 ? 'candidate' : 'candidates') + ' ' + verb + '.' +
+               (failed ? ' ' + failed + ' didn\u2019t go through and stayed in the list.' : ''),
+               failed ? 'warning' : 'success');
+      if (ACTIVE_TAB === 'several') window.location.reload();
+    });
   };
 
   // One candidate decided, from either view or the preview. On Several

@@ -225,6 +225,65 @@ document.addEventListener('htmx:beforeSwap', function(evt) {
   }
 });
 
+// ─── Rows leave on the click ───────────────────────────────────────────
+// A review action (confirm, dismiss, delete, bulk ...) that takes a row out of
+// the list marks its button data-cgt-hides="<selector for those rows>". The
+// rows hide the moment the request goes out -- after any hx-confirm -- rather
+// than when the answer comes back, and what happened is said in a toast.
+// Waiting for the server and then swapping in a "done" line that retired
+// itself two seconds later moved the table twice per click, with a pause
+// between: a stutter, on every row.
+//
+// Success: the rows go for good (the server's own swap usually got there
+// first). Failure: they come back and a toast says why -- except a 404, which
+// means the row was already dealt with elsewhere, so it stays gone.
+document.addEventListener('htmx:beforeRequest', function(evt) {
+  var elt = evt.detail.elt;
+  var sel = elt && elt.getAttribute && elt.getAttribute('data-cgt-hides');
+  if (!sel) return;
+  var rows = Array.prototype.slice.call(document.querySelectorAll(sel));
+  rows.forEach(function(r) { r.hidden = true; });
+  elt._cgtHidden = rows;
+});
+
+// An error body is a plain sentence for the toast, never markup for the row.
+// Registered after the 409/422 listener above so it has the last word.
+document.addEventListener('htmx:beforeSwap', function(evt) {
+  var elt = evt.detail.requestConfig && evt.detail.requestConfig.elt;
+  if (elt && elt._cgtHidden && evt.detail.xhr && evt.detail.xhr.status >= 400) {
+    evt.detail.shouldSwap = false;
+  }
+});
+
+document.addEventListener('htmx:afterRequest', function(evt) {
+  var elt = evt.detail.elt;
+  var rows = elt && elt._cgtHidden;
+  if (!rows) return;
+  elt._cgtHidden = null;
+  var xhr = evt.detail.xhr;
+  var status = xhr ? xhr.status : 0;
+  if (status >= 200 && status < 400) {
+    rows.forEach(function(r) { r.remove(); });
+    return;
+  }
+  // The row endpoints answer errors with a bare sentence (a plain Response,
+  // which sends no Content-Type), so anything that looks like markup is not one.
+  // FastAPI's own errors are {"detail": "..."}; a 5xx body is never worth showing.
+  var text = xhr && status < 500 ? (xhr.responseText || '').trim() : '';
+  if (text.charAt(0) === '{') {
+    try { text = JSON.parse(text).detail; } catch (e) { text = ''; }
+    if (typeof text !== 'string') text = '';
+  }
+  if (text.charAt(0) === '<' || text.length > 200) text = '';
+  if (status === 404) {
+    rows.forEach(function(r) { r.remove(); });
+    cgtToast(text || 'That row was already dealt with.', 'warning');
+    return;
+  }
+  rows.forEach(function(r) { r.hidden = false; });
+  cgtToast(text || (status ? 'That didn’t go through — the row is back.' : 'Couldn’t reach the app — the row is back.'), 'error');
+});
+
 // ─── Card-stack image windowing ────────────────────────────────────────
 // Every card in a stack sits in the DOM at once and hidden ones use opacity: 0,
 // not display: none — so the browser fetches and decodes EVERY image up front.

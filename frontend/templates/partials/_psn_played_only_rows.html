@@ -31,12 +31,14 @@
       {# The suggestion picks which action gets primary styling — it's a nudge,
          never a default that acts on its own. #}
       <button type="button" class="btn btn-sm {{ 'btn-primary' if r.suggested == 'import' else 'btn-surface' }}"
+              data-cgt-hides="#psn-row-{{ r.external_id }}, #psn-attach-{{ r.external_id }}"
               hx-post="/tools/psn-review/{{ r.external_id }}/played-only/import"
               hx-target="#psn-row-{{ r.external_id }}"
               hx-swap="outerHTML"
               hx-disabled-elt="this"
               hx-on::after-request="if(event.detail.successful) psnPendingDelta(-1)">Import</button>
       <button type="button" class="btn btn-sm {{ 'btn-primary' if r.suggested == 'skip' else 'btn-surface' }}"
+              data-cgt-hides="#psn-row-{{ r.external_id }}, #psn-attach-{{ r.external_id }}"
               hx-post="/tools/psn-review/{{ r.external_id }}/played-only/skip"
               hx-target="#psn-row-{{ r.external_id }}"
               hx-swap="outerHTML"

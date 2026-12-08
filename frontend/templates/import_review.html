@@ -118,6 +118,7 @@
        reliably settle on swap-none/OOB responses, which froze the buttons
        mid-flight. hx-vals js: reads the checked ids at click time. #}
     <button type="button" id="import-bulk-confirm" {% if tab == 'dismissed' %}hidden {% endif %}class="import-bulk-pending btn btn-sm btn-primary" disabled
+            data-cgt-hides="#import-table tbody tr:has(.import-bulk-check:checked)"
             hx-post="/tools/import/confirm-bulk"
             hx-vals='js:{ids: importCheckedIds()}'
             hx-confirm="Confirm the selected candidates? Their completions will be logged against the matched library entries."
@@ -125,6 +126,7 @@
             hx-disabled-elt="this"
             hx-on::after-request="if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Confirm selected</button>
     <button type="button" id="import-bulk-dismiss" {% if tab == 'dismissed' %}hidden {% endif %}class="import-bulk-pending btn btn-sm btn-surface" disabled
+            data-cgt-hides="#import-table tbody tr:has(.import-bulk-check:checked)"
             hx-post="/tools/import/dismiss-bulk"
             hx-vals='js:{ids: importCheckedIds()}'
             hx-confirm="Dismiss the selected candidates? They stay dismissed until their date, clears or notes change in your sheet."
@@ -132,6 +134,7 @@
             hx-disabled-elt="this"
             hx-on::after-request="if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Dismiss selected</button>
     <button type="button" id="import-bulk-delete" {% if tab == 'dismissed' %}hidden {% endif %}class="import-bulk-pending btn btn-sm btn-surface" disabled
+            data-cgt-hides="#import-table tbody tr:has(.import-bulk-check:checked)"
             hx-post="/tools/import/delete-bulk"
             hx-vals='js:{ids: importCheckedIds()}'
             hx-confirm="Delete the selected candidates? The next upload will offer them again."
@@ -139,6 +142,7 @@
             hx-disabled-elt="this"
             hx-on::after-request="if(event.detail.successful){ htmx.trigger('#import-filters-form','submit-view'); }">Delete selected</button>
     <button type="button" id="import-bulk-clear" {% if tab != 'dismissed' %}hidden {% endif %}class="import-bulk-dismissed btn btn-sm btn-surface" disabled
+            data-cgt-hides="#import-table tbody tr:has(.import-bulk-check:checked)"
             hx-post="/tools/import/delete-bulk"
             hx-vals='js:{ids: importCheckedIds()}'
             hx-confirm="Clear the selected dismissed rows? The next upload will offer them again."

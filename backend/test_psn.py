@@ -1885,8 +1885,9 @@ def test_psn_review_confirm_creates_the_entries(client, db_session, monkeypatch,
     r = client.post("/tools/psn-review/NPWR_E_00/confirm", data={"platforms": ["PS3", "PS4"]})
     assert r.status_code == 200
     assert b"added 2" in r.content
-    # The response replaces that row in place, in either view.
-    assert b'id="psn-row-NPWR_E_00"' in r.content
+    # The response swaps over that row, in either view, with nothing: the row
+    # already hid on the click and what happened is a toast.
+    assert b'id="psn-row-NPWR_E_00"' not in r.content and b"toast toast-success" in r.content
     assert r.headers["HX-Retarget"] == "#psn-row-NPWR_E_00"
 
     rels = db_session.query(models.GameRelease).filter_by(source="psn", external_id="NPWR_E_00").all()
@@ -3478,8 +3479,10 @@ def test_row_actions_refresh_the_counts_and_retire_the_row(client, db_session):
 
     r = client.post("/tools/psn-review/NPWR_R1_00/dismiss")
     body = r.content.decode()
-    # The row retires itself rather than lingering.
-    assert 'data-retire="1"' in body
+    # The row already hid on the click; what happened is a toast, and there's
+    # no "done" row to sit in the table and retire itself later.
+    assert "toast toast-success" in body and "One — dismissed, nothing added." in body
+    assert "<tr" not in body
     # ...and the chrome comes back with one fewer.
     assert 'id="psn-tabs"' in body and 'hx-swap-oob="true"' in body
     assert 'id="psn-pending-count" hx-swap-oob="true">1<' in body.replace("\n", "")

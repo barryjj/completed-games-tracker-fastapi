@@ -4894,3 +4894,65 @@ def test_bulk_actions_leave_bulk_mode_on(client, db_session):
     assert "importExitSelect(); if(event.detail.successful)" not in imp
     assert "if (!importBulkOn) return;" in imp and "if (!psnBulkOn) return;" in psn
     assert "sessionStorage.setItem('cgt-lib-bulk', '1')" in lib
+
+
+def test_review_actions_hide_their_rows_on_the_click(client, db_session):
+    """A row used to wait for the server, then turn into a "done" line that
+    retired itself two seconds later -- the table moved twice per click. Every
+    action that takes rows out of a review list now names them, and app.js
+    hides them as the request goes out."""
+    from backend.pages_common import templates
+
+    src = templates.env.loader.searchpath[0]
+
+    def read(name):
+        return open(src + "/" + name).read()
+
+    psn_rows = read("partials/_psn_review_rows.html")
+    assert psn_rows.count('data-cgt-hides="#psn-row-{{ r.key }}"') == 2  # confirm, dismiss
+    played = read("partials/_psn_played_only_rows.html")
+    assert played.count('data-cgt-hides="#psn-row-{{ r.external_id }}, #psn-attach-{{ r.external_id }}"') == 2
+    assert 'data-cgt-hides="#psn-row-{{ external_id }}' in read("partials/psn_attach_results.html")
+    # confirm, dismiss, delete, clear, reopen
+    assert read("partials/_import_rows.html").count('data-cgt-hides="#import-row-{{ c.id }}"') == 5
+    assert read("match_review.html").count('data-cgt-hides="#list-row-{{ c.id }}"') == 3
+    # Bulk: every selected row goes at once.
+    assert read("psn_review.html").count('data-cgt-hides="#psn-review-table tbody tr:has(.psn-bulk-check:checked)"') == 2
+    assert read("import_review.html").count('data-cgt-hides="#import-table tbody tr:has(.import-bulk-check:checked)"') == 4  # + Clear
+    assert "ids.forEach(id => { const row = document.getElementById('list-row-' + id); if (row) row.hidden = true; });" in read(
+        "match_review.html"
+    )
+    # The self-retiring done line is gone.
+    assert "data-retire" not in read("psn_review.html")
+
+    js = open("frontend/static/js/app.js").read()
+    assert "elt.getAttribute('data-cgt-hides')" in js
+    assert "rows.forEach(function(r) { r.hidden = false; });" in js  # a failure brings them back
+
+
+def test_import_row_actions_say_what_they_did_in_a_toast(client, db_session):
+    """The row is gone the moment you click, so the response carries a toast
+    and no row markup -- its empty main content removes the hidden row."""
+    _signup_and_login(client)
+    user = db_session.query(models.User).first()
+    entry = _make_plain_entry(db_session, user.id)
+    cand, _ = _make_confirmed_candidate(db_session, user.id, entry.id, link=True)
+    cid = cand.id
+    hx = {"HX-Request": "true"}
+
+    r = client.post(f"/tools/import/{cid}/reopen", headers=hx)
+    assert "toast toast-success" in r.text and "Old Game — reopened." in r.text
+    assert "<tr" not in r.text
+
+    r = client.post(f"/tools/import/{cid}/confirm", headers=hx)
+    assert "Confirmed against Old Game — completions logged." in r.text
+
+    # A stale duplicate of a confirmed row changes nothing, so it says nothing.
+    r = client.post(f"/tools/import/{cid}/dismiss", headers=hx)
+    assert r.status_code == 200 and "toast" not in r.text
+
+    client.post(f"/tools/import/{cid}/reopen", headers=hx)
+    r = client.post(f"/tools/import/{cid}/dismiss", headers=hx)
+    assert "Old Game — dismissed." in r.text
+    r = client.post(f"/tools/import/{cid}/delete", headers=hx)
+    assert "Old Game — cleared. The next upload offers it again." in r.text

@@ -96,6 +96,7 @@
               hx-swap="outerHTML">Re-match</button>
       {% elif c.proposed_action == "add_to_existing" %}
       <button type="button" class="btn btn-primary btn-sm"
+              data-cgt-hides="#import-row-{{ c.id }}"
               hx-post="/tools/import/{{ c.id }}/confirm"
               hx-target="#import-row-{{ c.id }}"
               hx-swap="outerHTML">Confirm</button>
@@ -118,10 +119,12 @@
         <li><a class="dropdown-item" href="#" onclick="openImportEdit({{ c.id }}); return false;">Edit</a></li>
         <li><a class="dropdown-item" href="#" onclick="openImportLink({{ c.id }}); return false;">Link to library…</a></li>
         <li><a class="dropdown-item" href="#"
+               data-cgt-hides="#import-row-{{ c.id }}"
                hx-post="/tools/import/{{ c.id }}/dismiss"
                hx-target="#import-row-{{ c.id }}"
                hx-swap="outerHTML">Dismiss</a></li>
         <li><a class="dropdown-item" href="#"
+               data-cgt-hides="#import-row-{{ c.id }}"
                hx-post="/tools/import/{{ c.id }}/delete"
                hx-confirm="Delete this candidate? The next upload will offer it again."
                hx-target="#import-row-{{ c.id }}"
@@ -132,11 +135,13 @@
     {# Dismissed: Clear is the one decision left, as in match review. A real
        delete, so the next upload offers the row again. #}
     <button type="button" class="btn btn-sm btn-surface"
+            data-cgt-hides="#import-row-{{ c.id }}"
             hx-post="/tools/import/{{ c.id }}/delete"
             hx-target="#import-row-{{ c.id }}"
             hx-swap="outerHTML">Clear</button>
     {% elif c.status == "confirmed" %}
     <button type="button" class="btn btn-sm btn-surface"
+            data-cgt-hides="#import-row-{{ c.id }}"
             hx-post="/tools/import/{{ c.id }}/reopen"
             hx-confirm="Reopen this candidate? The completion(s) its confirm created will be deleted and it returns to the review queue."
             hx-target="#import-row-{{ c.id }}"

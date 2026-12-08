@@ -882,6 +882,7 @@ def import_dismiss(
     )
     if not candidate:
         return Response(status_code=404)
+    toast = None
     if candidate.status == "pending":
         # Only pending candidates can be dismissed — a stale duplicate row of
         # an already-confirmed candidate must not flip it to dismissed (that
@@ -889,11 +890,12 @@ def import_dismiss(
         candidate.status = "dismissed"
         candidate.reviewed_at = datetime.datetime.now(datetime.UTC)
         db.commit()
+        toast = f"{candidate.raw_title} — dismissed."
     tab_counts, pending = _badge_counts(db, current_user.id)
     return templates.TemplateResponse(
         request=request,
         name="partials/_import_counts_oob.html",
-        context={"tab_counts": tab_counts, "pending": pending},
+        context={"tab_counts": tab_counts, "pending": pending, "toast": toast},
         headers={"HX-Reswap": "outerHTML", "HX-Retarget": f"#import-row-{candidate_id}"},
     )
 
@@ -1033,13 +1035,17 @@ def import_delete(
     )
     if not candidate or candidate.status not in ("pending", "dismissed"):
         return Response(status_code=404)
+    # Read before the delete. A dismissed row's button says Clear, so its
+    # toast does too.
+    verb = "cleared" if candidate.status == "dismissed" else "deleted"
+    toast = f"{candidate.raw_title} — {verb}. The next upload offers it again."
     importer._delete_candidate(db, candidate)
     db.commit()
     tab_counts, pending = _badge_counts(db, current_user.id)
     return templates.TemplateResponse(
         request=request,
         name="partials/_import_counts_oob.html",
-        context={"tab_counts": tab_counts, "pending": pending},
+        context={"tab_counts": tab_counts, "pending": pending, "toast": toast},
         headers={"HX-Reswap": "outerHTML", "HX-Retarget": f"#import-row-{candidate_id}"},
     )
 
@@ -1129,7 +1135,12 @@ def import_confirm(
         return templates.TemplateResponse(
             request=request,
             name="partials/_import_counts_oob.html",
-            context={"tab_counts": tab_counts, "pending": pending},
+            context={
+                "tab_counts": tab_counts,
+                "pending": pending,
+                # Same wording as the Link flow's confirm.
+                "toast": f"Confirmed against {candidate.library_entry.release.game.display_title} — completions logged.",
+            },
             headers={"HX-Reswap": "outerHTML", "HX-Retarget": f"#import-row-{candidate_id}"},
         )
 
@@ -1236,7 +1247,11 @@ def reopen_import_candidate(
     return templates.TemplateResponse(
         request=request,
         name="partials/_import_counts_oob.html",
-        context={"tab_counts": tab_counts, "pending": pending},
+        context={
+            "tab_counts": tab_counts,
+            "pending": pending,
+            "toast": f"{candidate.raw_title} — reopened. Its completions were removed and it's back in the queue.",
+        },
         headers={"HX-Reswap": "outerHTML", "HX-Retarget": f"#import-row-{candidate_id}"},
     )
 

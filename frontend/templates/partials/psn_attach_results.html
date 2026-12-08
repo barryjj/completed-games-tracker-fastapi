@@ -3,6 +3,7 @@
 <div class="d-flex flex-column gap-1">
   {% for entry in entries %}
   <button class="btn btn-sm btn-surface text-start"
+          data-cgt-hides="#psn-row-{{ external_id }}, #psn-attach-{{ external_id }}"
           hx-post="/tools/psn-review/{{ external_id }}/played-only/attach"
           hx-vals='{"entry_id": {{ entry.id }}}'
           hx-target="#psn-row-{{ external_id }}" hx-swap="outerHTML"

@@ -2,3 +2,9 @@
 <span id="import-tab-count-{{ action }}" hx-swap-oob="true">{{ count }}</span>
 {% endfor %}
 <span id="import-pending-count" hx-swap-oob="true">{{ pending }}</span>
+{# A row action says what it did here, in a toast: the row already hid on the
+   click (data-cgt-hides, app.js) and this response's empty main content
+   removes it for good. #}
+{% if toast %}
+{% with kind = "success", body = toast %}{% include "partials/_toast.html" %}{% endwith %}
+{% endif %}
