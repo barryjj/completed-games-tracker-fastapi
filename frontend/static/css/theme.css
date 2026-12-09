@@ -1069,6 +1069,28 @@ html[data-bs-theme="dark"]  .toast .btn-close { filter: invert(1) grayscale(100%
    simple "Header\nDelta\nTotals" strings instead of HTML. */
 .toast-body { white-space: pre-line; }
 
+/* Toast motion is ours, not Bootstrap's (its show() held the toast invisible
+   for ~0.15s before a 0.15s fade -- see _initToast in app.js). In: the moment
+   it lands, a quick fade with a slight rise. Out: a short fade. */
+#toast-container .toast {
+  animation: cgt-toast-in 0.12s ease-out;
+}
+#toast-container .toast.cgt-toast-out {
+  animation: cgt-toast-out 0.2s ease-in forwards;
+}
+@keyframes cgt-toast-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes cgt-toast-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #toast-container .toast,
+  #toast-container .toast.cgt-toast-out { animation: none; }
+}
+
 /* Same for completion/import-row notes — user-typed notes (spreadsheet
    cells included) often have real line breaks that HTML's default
    whitespace collapsing would otherwise silently flatten to a single

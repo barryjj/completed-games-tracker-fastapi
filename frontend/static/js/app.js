@@ -405,14 +405,24 @@ function _initToast(el) {
     return;
   }
   el.dataset.cgtInited = '1';
-  var t = new bootstrap.Toast(el, { delay: 6000 });
+  // Bootstrap's own toast animation is off; theme.css animates instead.
+  // Bootstrap's show() starts from "hidden": on markup that arrives already
+  // visible (.show, so it appears even if this never runs) it faded the toast
+  // OUT and back in -- a flicker. Starting it hidden instead meant ~0.15s of
+  // nothing and then a 0.15s fade: slow to appear. With animation off, show()
+  // only arms the autohide timer (and the pause on hover); the CSS entrance
+  // plays the moment the toast is inserted.
+  var t = new bootstrap.Toast(el, { delay: 6000, animation: false });
   el.addEventListener('hidden.bs.toast', function() { el.remove(); });
-  // The markup arrives with .show so it is visible even if this never runs.
-  // But Bootstrap's show() starts from "hidden": on a toast that is already
-  // opaque it faded it OUT to its starting point and then back in -- a flicker
-  // on every toast. Hide it first (this runs before the browser paints the
-  // insert) so show() is one clean fade-in from nothing.
-  el.classList.remove('show');
+  // Leaving -- timed out or closed -- fades instead of vanishing.
+  el.addEventListener('hide.bs.toast', function(e) {
+    if (el.classList.contains('cgt-toast-out')) return;
+    e.preventDefault();
+    el.classList.add('cgt-toast-out');
+    el.addEventListener('animationend', function() { el.remove(); }, { once: true });
+    // Reduced motion turns the animation off, so animationend never comes.
+    setTimeout(function() { el.remove(); }, 400);
+  });
   t.show();
 }
 

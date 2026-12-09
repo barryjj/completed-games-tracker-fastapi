@@ -4930,14 +4930,20 @@ def test_review_actions_hide_their_rows_on_the_click(client, db_session):
     assert "rows.forEach(function(r) { r.hidden = false; });" in js  # a failure brings them back
 
 
-def test_toasts_fade_in_once_rather_than_out_and_back(client, db_session):
-    """Toast markup arrives with .show; Bootstrap's show() on an already-opaque
-    toast faded it out to its start state and back in -- a flicker on every
-    toast. The init drops .show first so show() is a single fade-in."""
+def test_toasts_animate_with_our_css_not_bootstraps(client, db_session):
+    """Bootstrap's show() either faded an already-visible toast out and back
+    in (a flicker) or, started hidden, held it invisible ~0.15s before a 0.15s
+    fade (slow). Its animation is off; theme.css plays a quick entrance the
+    moment the toast lands and a short fade when it leaves."""
     js = open("frontend/static/js/app.js").read()
     init = js[js.index("function _initToast(el)") :]
     init = init[: init.index("\n}\n")]
-    assert init.index("el.classList.remove('show');") < init.index("t.show();")
+    assert "new bootstrap.Toast(el, { delay: 6000, animation: false });" in init
+    assert "el.classList.add('cgt-toast-out');" in init
+    assert "classList.remove('show')" not in init
+    css = open("frontend/static/css/theme.css").read()
+    assert "animation: cgt-toast-in 0.12s ease-out;" in css
+    assert "animation: cgt-toast-out 0.2s ease-in forwards;" in css
 
 
 def test_import_row_actions_say_what_they_did_in_a_toast(client, db_session):
