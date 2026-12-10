@@ -330,6 +330,12 @@ function resetCompletionForm() {
   var params = new URLSearchParams(window.location.search);
   var completionId = params.get('detail');
   if (!completionId) return;
+  // Once. The param used to stay in the address, so Back, a reload (saving
+  // an edit reloads the page) or the view toggle -- which rebuilds the URL
+  // from the current one -- reopened the pane every time.
+  params.delete('detail');
+  var rest = params.toString();
+  history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function() { openCompletionDetail(completionId); });
   } else {

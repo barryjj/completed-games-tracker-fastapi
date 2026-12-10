@@ -1230,7 +1230,7 @@ def clear_cover_override(
 @router.get("/library/entries/{entry_id}/card")
 def library_entry_card(
     entry_id: int,
-    view_mode: str = Query("list"),
+    view_mode: str | None = Query(None),
     request: Request = None,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
@@ -1253,6 +1253,12 @@ def library_entry_card(
     if not entry:
         return Response(status_code=404)
     _attach_parent_fallbacks(db, [entry])
+    # The same resolution the page itself uses: the URL, then the saved view.
+    # The callers used to send the URL's view_mode or "list" -- but the page
+    # has rendered from the cookie since the view stopped living in the URL,
+    # so a grid opened from a plain /library got a LIST ROW swapped into its
+    # tile whenever the detail pane's art auto-fetch redrew it.
+    view_mode = _resolve_view_mode(request, view_mode, "cgt-library-view-mode")
     tmpl = "partials/library_card.html" if view_mode in ("grid_v", "grid_h") else "partials/library_row.html"
     # Keyword form. Starlette reads a positional first argument as the request,
     # so passing (name, context) made Jinja look up a dict as a template name and
@@ -1392,7 +1398,7 @@ def auto_fetch_grid(
 @router.get("/completions/{completion_id}/card")
 def completion_card_fragment(
     completion_id: int,
-    view_mode: str = Query("list"),
+    view_mode: str | None = Query(None),
     request: Request = None,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
@@ -1413,6 +1419,8 @@ def completion_card_fragment(
     )
     if not completion:
         return Response(status_code=404)
+    # URL, then the saved view -- same fix as library_entry_card above.
+    view_mode = _resolve_view_mode(request, view_mode, "cgt-completions-view-mode")
     tmpl = "partials/completion_card.html" if view_mode in ("grid_h", "grid_v") else "partials/completion_row.html"
     # Keyword form, same reason as library_entry_card above.
     return templates.TemplateResponse(

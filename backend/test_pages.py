@@ -1424,6 +1424,55 @@ def test_card_fragments_render(client, db_session):
         assert r.status_code == 200, f"completion card 500s in {view_mode}: {r.status_code}"
 
 
+def test_tile_redraw_uses_the_saved_view_when_the_url_has_none(client, db_session):
+    """The page renders grid from the saved-view cookie when the URL has no
+    view_mode, but the detail pane's art auto-fetch redrew the tile with the
+    URL's view_mode or "list" -- so a list row landed in the grid. The redraw
+    now resolves the view the way the page does."""
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    entry = _add_game(db_session, user, title="Saved View Tile")
+    completion = models.Completion(user_id=user.id, library_entry_id=entry.id, completed_at=datetime.date(2026, 1, 1))
+    db_session.add(completion)
+    db_session.commit()
+    hx = {"HX-Request": "true"}
+
+    client.cookies.set("cgt-library-view-mode", "grid_v")
+    r = client.get(f"/library/entries/{entry.id}/card", headers=hx)
+    assert 'class="cgt-library-card' in r.text and "<tr" not in r.text
+    # An explicit view_mode in the URL still wins over the cookie.
+    r = client.get(f"/library/entries/{entry.id}/card?view_mode=list", headers=hx)
+    assert r.text.lstrip().startswith("<tr")
+
+    client.cookies.set("cgt-completions-view-mode", "grid_h")
+    r = client.get(f"/completions/{completion.id}/card", headers=hx)
+    assert 'class="cgt-library-card' in r.text and "<tr" not in r.text
+
+    # And the callers no longer default the redraw to list themselves.
+    from backend.pages_common import templates
+
+    src = templates.env.loader.searchpath[0]
+    for name in ("partials/library_detail.html", "partials/completion_detail.html"):
+        body = open(src + "/" + name).read()
+        assert "get('view_mode')||'list'" not in body, name
+        assert "(vm?'?view_mode='+encodeURIComponent(vm):'')" in body, name
+
+
+def test_detail_deep_links_open_once(client, db_session):
+    """/library?detail=N (and the completions equivalent) left the param in the
+    address, so Back, a reload or the view toggle reopened the pane every
+    time. Each page strips it as soon as it has read it."""
+    from backend.pages_common import templates
+
+    src = templates.env.loader.searchpath[0]
+    for name in ("library.html", "completions.html"):
+        body = open(src + "/" + name).read()
+        auto = body[body.index("(function autoOpenFromQueryParam()") :]
+        auto = auto[: auto.index("})();")]
+        assert "params.delete('detail');" in auto, name
+        assert "history.replaceState(" in auto, name
+
+
 def test_grid_cover_url_v_user_artwork_wins(client, db_session):
     """In grid_v view, UserArtwork cover_v wins over GameArtwork cover_v."""
     token = _signup_and_login(client)

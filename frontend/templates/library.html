@@ -693,6 +693,12 @@ function closeDetailAndEdit(ds) {
   var params = new URLSearchParams(window.location.search);
   var entryId = params.get('detail');
   if (!entryId) return;
+  // Once. The param used to stay in the address, so Back, a reload (saving
+  // an edit reloads the page) or the view toggle -- which rebuilds the URL
+  // from the current one -- reopened the pane every time.
+  params.delete('detail');
+  var rest = params.toString();
+  history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
   // Defer until htmx + bootstrap are guaranteed loaded.
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function() { openLibraryDetail(entryId); });

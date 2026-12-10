@@ -32,14 +32,14 @@
 <div hx-post="/library/entries/{{ entry.id }}/auto-fetch-grid?orientation=h"
      hx-trigger="load delay:600ms"
      hx-swap="none"
-     hx-on::after-request="if(event.detail.successful){ var vm=(new URLSearchParams(location.search).get('view_mode')||'list'); htmx.ajax('GET','/library/entries/{{ entry.id }}/card?view_mode='+vm,{target:'#library-entry-{{ entry.id }}',swap:'outerHTML'}); }"
+     hx-on::after-request="if(event.detail.successful){ var vm=new URLSearchParams(location.search).get('view_mode'); htmx.ajax('GET','/library/entries/{{ entry.id }}/card'+(vm?'?view_mode='+encodeURIComponent(vm):''),{target:'#library-entry-{{ entry.id }}',swap:'outerHTML'}); }"
      style="display:none;"></div>
 {% endif %}
 {% if not (entry | grid_cover_url('grid_v')) %}
 <div hx-post="/library/entries/{{ entry.id }}/auto-fetch-grid?orientation=v"
      hx-trigger="load delay:700ms"
      hx-swap="none"
-     hx-on::after-request="if(event.detail.successful){ var vm=(new URLSearchParams(location.search).get('view_mode')||'list'); htmx.ajax('GET','/library/entries/{{ entry.id }}/card?view_mode='+vm,{target:'#library-entry-{{ entry.id }}',swap:'outerHTML'}); }"
+     hx-on::after-request="if(event.detail.successful){ var vm=new URLSearchParams(location.search).get('view_mode'); htmx.ajax('GET','/library/entries/{{ entry.id }}/card'+(vm?'?view_mode='+encodeURIComponent(vm):''),{target:'#library-entry-{{ entry.id }}',swap:'outerHTML'}); }"
      style="display:none;"></div>
 {% endif %}
 {% endif %}
