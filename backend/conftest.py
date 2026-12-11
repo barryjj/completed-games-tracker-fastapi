@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 os.environ["TESTING"] = "1"
 
-from backend import models
+from backend import models, titles
 from backend.main import app
 from backend.models import get_db
 
@@ -82,6 +82,7 @@ def db_engine():
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(conn, _record):
         conn.execute("PRAGMA foreign_keys=ON")
+        titles.register_sqlite_functions(conn)
 
     models.Base.metadata.create_all(bind=engine)
     yield engine

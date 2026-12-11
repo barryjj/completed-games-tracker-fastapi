@@ -17,7 +17,7 @@
             hx-post="/completions/log"
             hx-target="#completions-tbody"
             hx-swap="afterbegin"
-            hx-on::after-request="if(event.detail.successful && event.detail.elt === this) { resetCompletionForm(); _logCompletionModal.hide(); }">
+            hx-on::after-request="if(event.detail.successful && event.detail.elt === this) { completionFormSaved(); }">
         <input type="hidden" name="completion_id" id="edit-completion-id" value="">
         <input type="hidden" name="view_mode" value="{{ view_mode }}" id="log-comp-view-mode">
         <div class="modal-body">
@@ -116,10 +116,31 @@ function cgtReloadWithoutDetailParam() {
   }
 }
 
-function closeCompletionDetailAndEdit(ds) {
-  if (_completionDetailOffcanvas) _completionDetailOffcanvas.hide();
+// "Edit" inside the detail pane: the modal opens over the pane, which stays
+// open, and a save refreshes it (completionFormSaved). Saving already swaps
+// the row in place, so nothing here reloads.
+var _completionPaneEditId = null;
+
+function editCompletionFromDetail(ds) {
   editCompletion(ds);
+  _completionPaneEditId = ds.completionId;
 }
+
+function completionFormSaved() {
+  var paneId = _completionPaneEditId;
+  resetCompletionForm();
+  _logCompletionModal.hide();
+  var pane = document.getElementById('completion-detail');
+  if (paneId && pane && pane.classList.contains('show')) {
+    htmx.ajax('GET', '/completions/' + paneId + '/detail', { target: '#completion-detail-content', swap: 'innerHTML' });
+  }
+}
+
+// Cancel (or any close) ends the pane edit, so a later edit from a row isn't
+// mistaken for one.
+document.getElementById('logCompletionModal').addEventListener('hidden.bs.modal', function() {
+  _completionPaneEditId = null;
+});
 
 // Delegated row/card click: any .completion-row-clickable opens its detail
 // pane (tr in list mode, div in grid mode — same handler), EXCEPT clicks

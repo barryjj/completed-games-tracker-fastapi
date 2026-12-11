@@ -319,7 +319,24 @@ def normalize_for_match(title: str | None) -> str:
     """
     if not title:
         return ""
-    s = str(title)
+    s = _fold_glyphs(str(title))
+    s = _MATCH_TROPHY_SUFFIX_RE.sub("", s)
+    s = _PARENTHETICAL_RE.sub("", s)
+    # Loop: a title can carry several ("... HD Remastered").
+    prev = None
+    while prev != s:
+        prev = s
+        s = _EDITION_SUFFIX_RE.sub("", s)
+        s = _PLATFORM_SUFFIX_RE.sub("", s)
+    return " ".join(_WORD_NUMBERS.get(w) or _roman_to_arabic(w) or w for w in _fold_words(s).split())
+
+
+# The two halves of the fold that matching and search share. Matching runs its
+# suffix stripping between them (the suffix patterns need the original
+# punctuation); search doesn't strip anything, so it runs them back to back.
+def _fold_glyphs(s: str) -> str:
+    """Look-alike glyphs spelled out, trademark glyphs gone, accents removed.
+    Case and punctuation are left alone."""
     for glyph, repl in _LOOKALIKES.items():
         s = s.replace(glyph, f" {repl} ")
     # Trademark glyphs go FIRST: NFKD expands ™ into the letters "TM", so
@@ -329,24 +346,55 @@ def normalize_for_match(title: str | None) -> str:
     # non-Latin scripts intact (nothing to decompose), so a Japanese title
     # doesn't normalize away to nothing.
     s = unicodedata.normalize("NFKD", s)
-    s = "".join(c for c in s if not unicodedata.combining(c))
-    s = _MATCH_TROPHY_SUFFIX_RE.sub("", s)
-    s = _PARENTHETICAL_RE.sub("", s)
-    # Loop: a title can carry several ("... HD Remastered").
-    prev = None
-    while prev != s:
-        prev = s
-        s = _EDITION_SUFFIX_RE.sub("", s)
-        s = _PLATFORM_SUFFIX_RE.sub("", s)
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def _fold_words(s: str) -> str:
+    """Lowercase, punctuation to spaces, single-spaced."""
     s = s.lower()
     # Punctuation (and newlines — platforms really do ship those inside titles)
     # becomes space, so hyphenation and curly quotes stop mattering.
     s = re.sub(r"[^\w\s]", " ", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    out = []
-    for word in s.split():
-        out.append(_WORD_NUMBERS.get(word) or _roman_to_arabic(word) or word)
-    return " ".join(out)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+# Search drops apostrophes instead of spacing them, so "assassins creed" finds
+# "Assassin’s Creed" even where a search only matches from a word's start.
+_SEARCH_APOSTROPHES = str.maketrans("", "", "'’‘ʼ`")
+# Search converts lone numeral letters too, which matching deliberately won't
+# (see _roman_to_arabic). Safe here because search also compares without the
+# conversion, and a title shows if either comparison hits: Soldner-X is still
+# found by its X, and "street fighter 5" now finds STREET FIGHTER V.
+_SEARCH_SINGLE_NUMERALS = {"i": "1", "v": "5", "x": "10"}
+
+
+@functools.lru_cache(maxsize=16384)
+def search_fold(text: str | None, numbers: bool = False) -> str:
+    """Fold text for a search box, applied to the query and every title alike.
+
+    The shared first half of normalize_for_match (glyphs, accents, case,
+    punctuation) without its suffix stripping, which is built for comparing
+    whole titles: searching "remastered" must still find the remasters.
+
+    numbers=True also canonicalises numerals and number words, so "resident
+    evil vi", "final fantasy 7" and "kingdom hearts two" meet their titles.
+    Callers compare BOTH forms and accept either — on its own the numeral
+    form would drop Final Fantasy VII out of the results while "vi" is
+    half-way to "vii".
+    """
+    if not text:
+        return ""
+    s = _fold_words(_fold_glyphs(str(text).translate(_SEARCH_APOSTROPHES)))
+    if numbers:
+        s = " ".join(_WORD_NUMBERS.get(w) or _roman_to_arabic(w) or _SEARCH_SINGLE_NUMERALS.get(w) or w for w in s.split())
+    return s
+
+
+def register_sqlite_functions(dbapi_conn) -> None:
+    """Expose search_fold to SQL as cgt_fold / cgt_fold_num. Called from every
+    engine's connect hook (the app's and the tests')."""
+    dbapi_conn.create_function("cgt_fold", 1, search_fold, deterministic=True)
+    dbapi_conn.create_function("cgt_fold_num", 1, lambda t: search_fold(t, True), deterministic=True)
 
 
 def _numeric_tokens(words: list[str]) -> list[str]:

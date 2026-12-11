@@ -12,7 +12,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session, joinedload
 
 from . import igdb as _igdb
-from . import importer, jobs, models, psn, psn_store, steam, steam_achievements, worker_state
+from . import importer, jobs, models, psn, psn_store, steam, steam_achievements, titles, worker_state
 from . import match_review as _match_review
 from . import steamgriddb as sgdb
 from .models import SessionLocal, get_db
@@ -487,15 +487,15 @@ def psn_attach_search(
     )
     qn = q.strip()
     if qn:
-        query = query.filter(models.Game.title.ilike(f"%{qn}%"))
+        query = query.filter(models.title_search(qn, models.Game.title))
     entries = query.all()
     if qn:
         # Rank before truncating: alphabetical order buried exact matches under
         # whatever happened to sort first.
-        needle = qn.casefold()
+        needle = titles.search_fold(qn)
 
         def rank(e):
-            title = (e.release.game.display_name or e.release.game.title or "").casefold()
+            title = titles.search_fold(e.release.game.display_name or e.release.game.title or "")
             return (0 if title == needle else 1 if title.startswith(needle) else 2, len(title), title)
 
         entries.sort(key=rank)

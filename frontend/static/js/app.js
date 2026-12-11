@@ -640,6 +640,30 @@ document.body.addEventListener('htmx:afterSwap', function(e) {
   nav.appendChild(btn);
 });
 
+// ─── Modals over an open detail pane ───────────────────────────────────────
+//
+// Edit and the art picker open their modal over the pane, which stays open.
+// Bootstrap gives both a focus trap, and they don't stack: the modal's trap
+// arms while the pane's is still listening, so the pane pulled focus back
+// into itself (Escape then closed the pane, not the modal), and closing the
+// modal tore down both traps. Hand over explicitly: the pane's trap stands
+// down while a modal is up and comes back when the last modal closes.
+function _cgtOpenPaneTraps() {
+  var traps = [];
+  document.querySelectorAll('.offcanvas.show').forEach(function(el) {
+    var oc = bootstrap.Offcanvas.getInstance(el);
+    if (oc && oc._focustrap) traps.push(oc._focustrap);  // private, stable since 5.2
+  });
+  return traps;
+}
+document.addEventListener('show.bs.modal', function() {
+  _cgtOpenPaneTraps().forEach(function(t) { t.deactivate(); });
+});
+document.addEventListener('hidden.bs.modal', function() {
+  if (document.querySelector('.modal.show')) return;
+  _cgtOpenPaneTraps().forEach(function(t) { t.activate(); });
+});
+
 // ─── SteamGridDB art picker ────────────────────────────────────────────────
 //
 // Shared between library.html and completions.html. The modal HTML lives in

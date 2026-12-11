@@ -6,6 +6,8 @@ from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, Stri
 from sqlalchemy.orm import Mapped, Session, declarative_base, mapped_column, relationship, sessionmaker
 from sqlalchemy.types import JSON
 
+from . import titles
+
 # All 14 Catppuccin accent names valid for the Platform.color field.
 CTP_ACCENTS = (
     "rosewater",
@@ -106,6 +108,33 @@ if DB_URL.startswith("sqlite"):
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("PRAGMA foreign_keys=ON")
+        titles.register_sqlite_functions(conn)
+
+
+def title_search(q: str, *columns, word_start: bool = False):
+    """Filter clause for a title search box: matches if the query appears in
+    any of `columns`, compared through titles.search_fold — accents, case,
+    punctuation and spaces ignored, numerals compared both as typed and
+    canonicalised (see search_fold for why both).
+
+    word_start=True keeps a quick-find's "starts a word" rule instead of
+    matching anywhere; spaces have to stay for that, so "spiderman" won't
+    find "Spider-Man" there (it will everywhere else).
+    """
+    from sqlalchemy import String, func, literal, or_, true
+
+    clauses = []
+    for sql_fn, numbers in ((func.cgt_fold, False), (func.cgt_fold_num, True)):
+        needle = titles.search_fold(q, numbers)
+        if not needle:
+            continue
+        for col in columns:
+            folded = sql_fn(col, type_=String)
+            if word_start:
+                clauses.append(func.instr(literal(" ") + folded, " " + needle) > 0)
+            else:
+                clauses.append(func.instr(func.replace(folded, " ", ""), needle.replace(" ", "")) > 0)
+    return or_(*clauses) if clauses else true()
 
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

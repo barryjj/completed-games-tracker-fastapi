@@ -83,7 +83,7 @@
              hx-swap="none"
              hx-on::after-request="if(event.detail.successful){ htmx.ajax('GET', '/completions/{{ completion.id }}/detail', {target: '#completion-detail-content', swap: 'innerHTML'}); }">+1 Clear</a>
           <a href="#"
-             onclick="closeCompletionDetailAndEdit(this.dataset); return false;"
+             onclick="editCompletionFromDetail(this.dataset); return false;"
              data-completion-id="{{ completion.id }}"
              data-entry-id="{{ entry.id }}"
              data-label="{{ (game.display_title ~ ' (' ~ release.display_platform ~ ')') | e }}"
@@ -284,7 +284,7 @@
             data-bs-toggle="dropdown" aria-expanded="false">More</button>
     <ul class="dropdown-menu dropdown-menu-end">
       <li><a class="dropdown-item" href="#"
-             onclick="closeCompletionDetailAndEdit(this.dataset); return false;"
+             onclick="editCompletionFromDetail(this.dataset); return false;"
              data-completion-id="{{ completion.id }}"
              data-entry-id="{{ entry.id }}"
              data-label="{{ (game.display_title ~ ' (' ~ release.display_platform ~ ')') | e }}"

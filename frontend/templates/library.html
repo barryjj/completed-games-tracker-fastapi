@@ -679,10 +679,11 @@ function openLibraryDetail(entryId) {
   });
 }
 
-// "Edit" button inside the detail pane: close the pane, then open the existing
-// edit modal pre-populated from the data-* attrs we stamped on the button.
-function closeDetailAndEdit(ds) {
-  if (_libraryDetailOffcanvas) _libraryDetailOffcanvas.hide();
+// "Edit" button inside the detail pane: the edit modal opens over the pane,
+// which stays where it is; saving refreshes both in place (see the save
+// handler). It used to close the pane first, and the save's reload meant
+// you never got it back.
+function editFromDetail(ds) {
   editLibraryEntry(ds);
 }
 
@@ -1046,13 +1047,25 @@ document.getElementById('edit-entry-form').addEventListener('submit', function(e
   })
   .then(function(r) {
     if (!r.ok) return;
-    // Reload the page so the change shows everywhere (list row, grid card,
-    // detail pane title, sidebar). The PATCH endpoint returns the list-row
-    // partial which doesn't fit a grid card slot, AND the user might be
-    // viewing this entry's detail pane while the list/grid behind doesn't
-    // include this entry at all (e.g. opened from a parent's DLC list).
-    // Reload is the cheap-but-correct path.
     _editModal.hide();
+    // Edited from the detail pane (it's open, and its backdrop means the edit
+    // can't have come from anywhere else): keep it open and refresh it, plus
+    // the tile behind it when that tile is on the page -- it isn't when the
+    // pane was reached through a parent's DLC list. The redraw asks for the
+    // view the page is in (URL, else the server's saved-view cookie).
+    var pane = document.getElementById('library-detail');
+    if (pane && pane.classList.contains('show')) {
+      var id = _editEntryId;
+      htmx.ajax('GET', '/library/entries/' + id + '/detail', { target: '#library-detail-content', swap: 'innerHTML' });
+      if (document.getElementById('library-entry-' + id)) {
+        var vm = new URLSearchParams(location.search).get('view_mode');
+        htmx.ajax('GET', '/library/entries/' + id + '/card' + (vm ? '?view_mode=' + encodeURIComponent(vm) : ''),
+                  { target: '#library-entry-' + id, swap: 'outerHTML' });
+      }
+      return;
+    }
+    // Edited from a row's menu: reload so the change shows everywhere,
+    // including its place in the sort order.
     location.reload();
   });
 });

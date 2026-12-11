@@ -592,6 +592,12 @@ Structure (top to bottom):
    - DLC / Games-in-collection child table (scrollable, thumbnails via `grid_cover_url('grid_h')`)
 5. `.cgt-detail-actions` — pinned footer with "View in library" / "More" dropdown
 
+Edit from the pane opens its modal over the pane, which stays open; a save refreshes the
+pane (and, in the library, the tile behind it) in place, with no reload. Only an edit from
+a row's menu still reloads the library page. While any modal is up, the pane's focus trap
+stands down and comes back when the modal closes (`app.js`), so Escape closes the modal,
+not the pane.
+
 ### More dropdown items (in order)
 Edit game → Refresh game metadata (Steam only) → Refresh IGDB metadata → Unlink IGDB →
 Find vertical/horizontal cover / hero / logo (SGDB, if key set) → Logo position (when a

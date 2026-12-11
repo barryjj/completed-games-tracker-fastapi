@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from . import achievements, models
+from . import achievements, models, titles
 from .models import get_db
 from .pages_common import (
     VIEW_MODES,
@@ -844,7 +844,7 @@ def search_library_games(
 
     qn = q.strip()
     if qn:
-        query = query.filter(models.Game.title.ilike(f"%{qn}%"))
+        query = query.filter(models.title_search(qn, models.Game.title))
 
     if is_dlc is not None:
         query = query.filter(models.Game.is_dlc == is_dlc)
@@ -859,9 +859,11 @@ def search_library_games(
     # "Marvel Super Heroes" buried it under 15+ "LEGO Marvel Super Heroes …"
     # rows). The cap is a safety valve, not the primary filter.
     if qn:
+        folded_title = func.cgt_fold(models.Game.title)
+        folded_q = titles.search_fold(qn)
         relevance = case(
-            (func.lower(models.Game.title) == qn.lower(), 0),
-            (models.Game.title.ilike(f"{qn}%"), 1),
+            (folded_title == folded_q, 0),
+            (func.instr(folded_title, folded_q) == 1, 1),
             else_=2,
         )
         query = query.order_by(relevance, models.Game.title)

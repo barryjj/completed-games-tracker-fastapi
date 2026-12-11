@@ -954,12 +954,7 @@ def _build_lib_query(
         base_q = base_q.filter(models.UserLibraryEntry.is_hidden == False)
     q = q.strip()
     if q:
-        base_q = base_q.filter(
-            or_(
-                models.Game.title.ilike(f"%{q}%"),
-                models.Game.display_name.ilike(f"%{q}%"),
-            )
-        )
+        base_q = base_q.filter(models.title_search(q, models.Game.title, models.Game.display_name))
     if platform:
         # platform param is either "pid:<id>" (linked) or a raw string (unlinked)
         if platform.startswith("pid:"):

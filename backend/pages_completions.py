@@ -9,7 +9,7 @@ import datetime
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
 from . import achievements, models
@@ -116,12 +116,7 @@ def completions_page(
     )
     q = q.strip()
     if q:
-        completions_q = completions_q.filter(
-            or_(
-                models.Game.title.ilike(f"%{q}%"),
-                models.Game.display_name.ilike(f"%{q}%"),
-            )
-        )
+        completions_q = completions_q.filter(models.title_search(q, models.Game.title, models.Game.display_name))
     if platform:
         completions_q = completions_q.filter(models.GameRelease.platform == platform)
     if date_from:
@@ -221,12 +216,7 @@ def search_completion_games(
         .filter(
             models.UserLibraryEntry.user_id == current_user.id,
             *([models.UserLibraryEntry.is_hidden == False] if not include_hidden else []),  # noqa: E712
-            or_(
-                models.Game.title.ilike(f"{q}%"),
-                models.Game.title.ilike(f"% {q}%"),
-                models.Game.display_name.ilike(f"{q}%"),
-                models.Game.display_name.ilike(f"% {q}%"),
-            ),
+            models.title_search(q, models.Game.title, models.Game.display_name, word_start=True),
         )
         .order_by(models.Game.title)
         .limit(40)

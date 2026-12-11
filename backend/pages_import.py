@@ -486,7 +486,7 @@ def import_review_page(
     filtered_q = db.query(models.ImportCandidate).filter(*_tab_candidate_filters(current_user.id, tab))
 
     if q:
-        filtered_q = filtered_q.filter(models.ImportCandidate.raw_title.ilike(f"%{q}%"))
+        filtered_q = filtered_q.filter(models.title_search(q, models.ImportCandidate.raw_title))
 
     if platform.startswith("pid:"):
         filtered_q = filtered_q.filter(models.ImportCandidate.platform_id == int(platform[4:]))

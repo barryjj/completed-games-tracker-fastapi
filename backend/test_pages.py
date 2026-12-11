@@ -5021,3 +5021,155 @@ def test_import_row_actions_say_what_they_did_in_a_toast(client, db_session):
     assert "Old Game — dismissed." in r.text
     r = client.post(f"/tools/import/{cid}/delete", headers=hx)
     assert "Old Game — cleared. The next upload offers it again." in r.text
+
+
+# --- title search: accents, punctuation, numerals ---
+
+
+def test_search_fold_matches_what_people_type():
+    """Search folds the query and every title the same way: the shared first
+    half of the matcher's fold (accents, case, punctuation), apostrophes
+    dropped, and -- in its numbers form -- numerals made canonical."""
+    from backend import titles
+
+    assert titles.search_fold("ABZÛ") == "abzu"
+    assert titles.search_fold("Assassin’s Creed") == titles.search_fold("assassin's creed") == "assassins creed"
+    assert titles.search_fold("Marvel's Spider-Man") == "marvels spider man"
+    assert titles.search_fold("Stellar Blade™ 2") == "stellar blade 2"
+    assert titles.search_fold("Resident Evil VI", numbers=True) == "resident evil 6"
+    assert titles.search_fold("resident evil six", numbers=True) == "resident evil 6"
+    # Lone numeral letters convert in the numbers form only; the plain form
+    # keeps them, so a title like Soldner-X is still found by its X.
+    assert titles.search_fold("Street Fighter V", numbers=True) == "street fighter 5"
+    assert titles.search_fold("Soldner-X") == "soldner x"
+
+
+def test_normalize_for_match_unchanged_by_the_split():
+    """normalize_for_match now calls the two shared halves; its output must be
+    exactly what it was."""
+    from backend import titles
+
+    assert titles.normalize_for_match("FINAL FANTASY® VII REMAKE Trophies") == "final fantasy 7 remake"
+    assert titles.normalize_for_match("Hitman (2016)") == "hitman"
+    assert titles.normalize_for_match("ABZÛ") == "abzu"
+    assert titles.normalize_for_match("Soldner-X") == "soldner x"
+    assert titles.normalize_for_match("NINJA GAIDEN Σ2") == "ninja gaiden sigma 2"
+
+
+_SEARCH_TITLES = (
+    "ABZÛ",
+    "Resident Evil 6",
+    "FINAL FANTASY VII",
+    "Marvel's Spider-Man",
+    "Assassin’s Creed",
+    "Street Fighter V",
+    "Soldner-X",
+)
+
+_SEARCH_CASES = (
+    ("abzu", "ABZÛ"),
+    ("resident evil vi", "Resident Evil 6"),
+    ("final fantasy 7", "FINAL FANTASY VII"),
+    ("final fantasy seven", "FINAL FANTASY VII"),
+    # Half-way to "vii": the plain comparison keeps VII listed while typing.
+    ("final fantasy vi", "FINAL FANTASY VII"),
+    ("spiderman", "Marvel's Spider-Man"),
+    ("assassin's creed", "Assassin’s Creed"),
+    ("street fighter 5", "Street Fighter V"),
+    ("soldner x", "Soldner-X"),
+)
+
+
+def _hits(r, titles_):
+    import html
+
+    text = html.unescape(r.text)
+    return {t for t in titles_ if t in text}
+
+
+def test_library_and_completions_search_fold_titles(client, db_session):
+    _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(username="testuser").first()
+    for i, t in enumerate(_SEARCH_TITLES):
+        entry = _add_game(db_session, user, title=t)
+        db_session.add(models.Completion(user_id=user.id, library_entry_id=entry.id, completed_at=datetime.date(2026, 1, 1 + i)))
+    db_session.commit()
+    hx = {"HX-Request": "true"}
+
+    for q, want in _SEARCH_CASES:
+        for url in (f"/library?q={q}", f"/completions?q={q}", f"/library/games/search?q={q}"):
+            r = client.get(url, headers=hx)
+            assert r.status_code == 200, url
+            hits = _hits(r, _SEARCH_TITLES)
+            assert want in hits, f"{url} missed {want}"
+    # And it still narrows: a numeral search doesn't drag in everything.
+    assert _hits(client.get("/library?q=resident evil vi", headers=hx), _SEARCH_TITLES) == {"Resident Evil 6"}
+
+
+def test_completion_quick_find_folds_but_still_starts_at_a_word(client, db_session):
+    _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(username="testuser").first()
+    for t in _SEARCH_TITLES:
+        _add_game(db_session, user, title=t)
+    hx = {"HX-Request": "true"}
+
+    def find(q):
+        return _hits(client.get(f"/completions/games/search?q={q}", headers=hx), _SEARCH_TITLES)
+
+    assert find("abzu") == {"ABZÛ"}
+    assert find("assassins") == {"Assassin’s Creed"}
+    assert find("resident evil vi") == {"Resident Evil 6"}
+    assert find("street fighter 5") == {"Street Fighter V"}
+    assert find("evil") == {"Resident Evil 6"}
+    assert find("vil") == set(), "quick-find matches from the start of a word, not mid-word"
+
+
+def test_psn_attach_and_import_filter_fold_titles(client, db_session):
+    _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(username="testuser").first()
+    for t in _SEARCH_TITLES:
+        entry = _add_game(db_session, user, title=t)
+        entry.release.source = "psn"
+        cand = models.ImportCandidate(user_id=user.id, raw_title=t, raw_platform="PS4", status="pending", proposed_action="create_new")
+        db_session.add(cand)
+    db_session.commit()
+    hx = {"HX-Request": "true"}
+
+    for q, want in _SEARCH_CASES:
+        r = client.get(f"/integrations/psn/attach-search?external_id=X&q={q}", headers=hx)
+        assert want in _hits(r, _SEARCH_TITLES), f"attach search missed {want} for {q!r}"
+        r = client.get(f"/tools/import/review?tab=create_new&q={q}", headers=hx)
+        assert want in _hits(r, _SEARCH_TITLES), f"import filter missed {want} for {q!r}"
+
+
+def test_editing_from_the_detail_pane_keeps_it_open():
+    """Edit in the pane used to close the pane, and the library's save then
+    reloaded the page, so the pane never came back. Now the modal opens over
+    the pane and a save refreshes the pane (and the tile) in place; only an
+    edit from a row's menu still reloads."""
+    from backend.pages_common import templates
+
+    src = templates.env.loader.searchpath[0]
+
+    def read(name):
+        return open(src + "/" + name).read()
+
+    lib, lib_pane = read("library.html"), read("partials/library_detail.html")
+    assert "closeDetailAndEdit" not in lib + lib_pane
+    assert 'onclick="editFromDetail(this.dataset)' in lib_pane
+    edit = lib[lib.index("function editFromDetail(") :]
+    assert ".hide()" not in edit[: edit.index("}")], "the pane must not be closed for the edit"
+    save = lib[lib.index("fetch('/library/entries/' + _editEntryId") :]
+    save = save[: save.index("location.reload();")]
+    assert "'/library/entries/' + id + '/detail'" in save and "return;" in save
+
+    comp, comp_pane = read("completions.html"), read("partials/completion_detail.html")
+    assert "closeCompletionDetailAndEdit" not in comp + comp_pane
+    assert comp_pane.count('onclick="editCompletionFromDetail(this.dataset)') == 2
+    assert "completionFormSaved();" in comp
+    saved = comp[comp.index("function completionFormSaved(") :]
+    assert "'/completions/' + paneId + '/detail'" in saved[: saved.index("\n}\n")]
+
+    js = open("frontend/static/js/app.js").read()
+    assert "addEventListener('show.bs.modal'" in js and "t.deactivate()" in js
+    assert "addEventListener('hidden.bs.modal'" in js and "t.activate()" in js
