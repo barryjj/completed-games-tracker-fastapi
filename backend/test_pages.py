@@ -5173,3 +5173,43 @@ def test_editing_from_the_detail_pane_keeps_it_open():
     js = open("frontend/static/js/app.js").read()
     assert "addEventListener('show.bs.modal'" in js and "t.deactivate()" in js
     assert "addEventListener('hidden.bs.modal'" in js and "t.activate()" in js
+
+
+def test_import_preview_fetches_missing_art_on_a_fresh_open(client, db_session):
+    """The import pane is the library pane with a candidate, but its route
+    hard-coded fresh_open=False, so an imported game with no art opened bare
+    and stayed that way. A user-initiated open now fetches like the library's
+    -- reloading as the import preview and refreshing the import row."""
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    user.steamgriddb_api_key = "sgdb-key"
+    entry = _add_game(db_session, user, title="Bare Game")
+    cand = models.ImportCandidate(user_id=user.id, raw_title="Bare Game", raw_platform="Steam", library_entry_id=entry.id)
+    cand.status, cand.proposed_action = "pending", "add_to_existing"
+    db_session.add(cand)
+    db_session.commit()
+    hx = {"HX-Request": "true"}
+
+    r = client.get(f"/tools/import/{cand.id}/preview?fresh_open=1", headers=hx)
+    assert r.status_code == 200
+    body = r.text
+    assert f"/library/entries/{entry.id}/auto-fetch-grid?orientation=h" in body
+    assert f"/library/entries/{entry.id}/auto-fetch-hero" in body
+    assert f"'/tools/import/{cand.id}/preview?fresh_open=true', {{target: '#import-preview-content'" in body
+    assert f"cgtImportRowThumb({cand.id}," in body
+    assert f"#library-entry-{entry.id}" not in body, "no library tile on the import page"
+
+    # The pane's own reloads (no fresh_open) never fetch, as in the library.
+    r = client.get(f"/tools/import/{cand.id}/preview", headers=hx)
+    assert "auto-fetch-grid" not in r.text and "auto-fetch-hero" not in r.text
+
+    # The library pane is unchanged.
+    r = client.get(f"/library/entries/{entry.id}/detail?fresh_open=1", headers=hx)
+    assert f"'/library/entries/{entry.id}/detail?fresh_open=true', {{target: '#library-detail-content'" in r.text
+    assert f"#library-entry-{entry.id}" in r.text and "cgtImportRowThumb" not in r.text
+
+    from backend.pages_common import templates
+
+    page = open(templates.env.loader.searchpath[0] + "/import_review.html").read()
+    assert "'/tools/import/' + candidateId + '/preview?fresh_open=1'" in page
+    assert "window.cgtImportRowThumb = function(candidateId, url)" in page

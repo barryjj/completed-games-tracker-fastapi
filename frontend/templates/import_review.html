@@ -450,11 +450,29 @@ if (document.getElementById('import-stack')) importRebuildNav(true);
 
 // Preview pane
 window.openImportPreview = function(candidateId) {
-  htmx.ajax('GET', '/tools/import/' + candidateId + '/preview', {
+  // fresh_open: a user-initiated open, so the pane fetches any art the entry
+  // is missing, as the library's pane does. Its own reloads leave it off.
+  htmx.ajax('GET', '/tools/import/' + candidateId + '/preview?fresh_open=1', {
     target: '#import-preview-content',
     swap: 'innerHTML'
   });
   bootstrap.Offcanvas.getOrCreateInstance(document.getElementById('import-preview-pane')).show();
+};
+
+// The pane fetched a wide cover for this row's entry: show it in the row
+// now rather than on the next reload.
+window.cgtImportRowThumb = function(candidateId, url) {
+  var row = document.getElementById('import-row-' + candidateId);
+  var thumb = row && row.querySelector('.cgt-list-row-thumb');
+  if (!thumb || !url) return;
+  if (thumb.tagName !== 'IMG') {
+    var img = document.createElement('img');
+    img.className = 'cgt-list-row-thumb';
+    img.alt = '';
+    thumb.replaceWith(img);
+    thumb = img;
+  }
+  thumb.src = url;
 };
 
 // Clicking anywhere on an add_to_existing row (except the action buttons)

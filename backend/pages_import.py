@@ -627,6 +627,7 @@ def import_review_page(
 def import_candidate_preview(
     candidate_id: int,
     request: Request,
+    fresh_open: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
@@ -671,7 +672,10 @@ def import_candidate_preview(
             # Access, and listed other stores' DLC.
             **_library_detail_context(db, entry, current_user),
             "needs_refresh": False,
-            "fresh_open": False,
+            # A user-initiated open (the page's opener sends it) fetches any art
+            # the entry is missing, like the library pane. This was hard-coded
+            # False, so an imported game with no art stayed bare here (#114).
+            "fresh_open": fresh_open,
             "candidate": candidate,
             # Only a pending candidate's rows are still to come. A confirmed
             # one's are the completions already listed; a dismissed one's

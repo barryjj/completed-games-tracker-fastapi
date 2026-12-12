@@ -20,26 +20,44 @@
 {% endif %}
 {% if fresh_open and current_user and current_user.steamgriddb_api_key %}
 {# Auto-fetch blocks — only rendered on fresh user-initiated opens. Never on
-   internal pane reloads, so fetches cannot re-trigger after any pane swap. #}
+   internal pane reloads, so fetches cannot re-trigger after any pane swap.
+   The import review pane is this same template with `candidate` set: there
+   the pane reloads as the import preview (keeping the sheet's details and
+   the candidate footer), and the row to refresh is the import row, not a
+   library tile. #}
+{% if candidate %}
+{% set _pane_reload = '/tools/import/' ~ candidate.id ~ '/preview?fresh_open=true' %}
+{% set _pane_target = '#import-preview-content' %}
+{% else %}
+{% set _pane_reload = '/library/entries/' ~ entry.id ~ '/detail?fresh_open=true' %}
+{% set _pane_target = '#library-detail-content' %}
+{% endif %}
 {% if not hero_url and not fallback_hero_url %}
 <div hx-post="/library/entries/{{ entry.id }}/auto-fetch-hero"
      hx-trigger="load delay:1000ms"
      hx-swap="none"
-     hx-on::after-request="if(event.detail.successful && event.detail.xhr.status===200){ htmx.ajax('GET', '/library/entries/{{ entry.id }}/detail?fresh_open=true', {target: '#library-detail-content', swap: 'innerHTML'}); }"
+     hx-on::after-request="if(event.detail.successful && event.detail.xhr.status===200){ htmx.ajax('GET', '{{ _pane_reload }}', {target: '{{ _pane_target }}', swap: 'innerHTML'}); }"
      style="display:none;"></div>
 {% endif %}
 {% if not (entry | grid_cover_url('grid_h')) %}
 <div hx-post="/library/entries/{{ entry.id }}/auto-fetch-grid?orientation=h"
      hx-trigger="load delay:600ms"
      hx-swap="none"
+     {% if candidate %}
+     hx-on::after-request="if(event.detail.successful && event.detail.xhr.status===200){ cgtImportRowThumb({{ candidate.id }}, JSON.parse(event.detail.xhr.responseText).url); }"
+     {% else %}
      hx-on::after-request="if(event.detail.successful){ var vm=new URLSearchParams(location.search).get('view_mode'); htmx.ajax('GET','/library/entries/{{ entry.id }}/card'+(vm?'?view_mode='+encodeURIComponent(vm):''),{target:'#library-entry-{{ entry.id }}',swap:'outerHTML'}); }"
+     {% endif %}
      style="display:none;"></div>
 {% endif %}
 {% if not (entry | grid_cover_url('grid_v')) %}
 <div hx-post="/library/entries/{{ entry.id }}/auto-fetch-grid?orientation=v"
      hx-trigger="load delay:700ms"
      hx-swap="none"
+     {# Import rows show the wide cover only; the tall one is for the library. #}
+     {% if not candidate %}
      hx-on::after-request="if(event.detail.successful){ var vm=new URLSearchParams(location.search).get('view_mode'); htmx.ajax('GET','/library/entries/{{ entry.id }}/card'+(vm?'?view_mode='+encodeURIComponent(vm):''),{target:'#library-entry-{{ entry.id }}',swap:'outerHTML'}); }"
+     {% endif %}
      style="display:none;"></div>
 {% endif %}
 {% endif %}

@@ -598,6 +598,11 @@ a row's menu still reloads the library page. While any modal is up, the pane's f
 stands down and comes back when the modal closes (`app.js`), so Escape closes the modal,
 not the pane.
 
+The import review pane is `library_detail.html` with `candidate` set. A user-initiated
+open (`?fresh_open=1`) fetches missing art there too; on success it reloads as the import
+preview (keeping the sheet details and candidate footer) and puts the cover into the
+import row (`cgtImportRowThumb`) instead of redrawing a library tile.
+
 ### More dropdown items (in order)
 Edit game → Refresh game metadata (Steam only) → Refresh IGDB metadata → Unlink IGDB →
 Find vertical/horizontal cover / hero / logo (SGDB, if key set) → Logo position (when a
