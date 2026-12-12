@@ -1364,11 +1364,16 @@ def _platform_label(db: Session, platform_id: int | None, item: dict) -> str:
     return item.get("platform") or "PSN"
 
 
-def _import_one(db: Session, user: models.User, item: dict, platform_id: int) -> str:
+def _import_one(db: Session, user: models.User, item: dict, platform_id: int, retitle: bool = True) -> str:
     """Upsert one merged item as Game/GameRelease/UserLibraryEntry (mirrors
     steam._import_owned_games row-for-row). Returns 'added' | 'updated' |
     'conflict'. Deliberately writes NO GameArtwork — SGDB is the agreed art
-    source; PSN URLs stay in raw_data."""
+    source; PSN URLs stay in raw_data.
+
+    retitle=False: an existing entry keeps its name. For re-syncs of games
+    decided in review, whose name was settled there (IGDB's, or typed) --
+    re-deriving it from Sony's raw item put Sony's name back on every sync.
+    Sony's name stays on record in raw_data either way."""
     external_id = external_id_for(item)
     # Strip the trophy-set suffix here too, so an existing snapshot (whose
     # displayName was computed before this fix) still imports the clean name
@@ -1448,7 +1453,7 @@ def _import_one(db: Session, user: models.User, item: dict, platform_id: int) ->
         # just the display_name override — to keep search clean. Mirrors the
         # fresh-import path above; respects a user-set display name.
         game = release.game
-        if not game.display_name_user_set:
+        if retitle and not game.display_name_user_set:
             cleaned = titles._clean_title(title)
             game.title = title
             game.display_name = cleaned if cleaned != title else None
@@ -1758,7 +1763,9 @@ def import_merged(db: Session, user: models.User, merged: list[dict]) -> dict:
                 if platform_id is None:
                     skipped_no_platform += 1
                     continue
-                outcome = _import_one(db, user, item, platform_id)
+                # Refresh playtime/trophies/raw data, but the name was decided
+                # in review: Sony's item must not overwrite it.
+                outcome = _import_one(db, user, item, platform_id, retitle=False)
                 if outcome == "added":
                     added += 1
                 elif outcome == "conflict":

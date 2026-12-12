@@ -7606,3 +7606,32 @@ def test_psn_carry_never_overwrites_art_the_entry_has(db_session):
     db_session.commit()
     db_session.refresh(entry)
     assert {ua.artwork_type: ua.url for ua in entry.user_artwork} == {"hero": "https://picked/hero.png", "cover_h": "https://r/grid.png"}
+
+
+def test_resync_keeps_the_name_confirmed_in_review(client, db_session):
+    """A sync re-imports every decided row to refresh it -- and re-derived the
+    title from Sony's raw item, so IGDB's name (or a typed one) reverted to
+    Sony's on every sync. The entry is still found by id and platform and
+    refreshed; only its name is left alone. Sony's name stays in raw_data."""
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    user.psn_npsso, user.psn_online_id = "n" * 64, "dude"
+    db_session.commit()
+    sony = {"npCommunicationId": "CUSA05332_00", "name": "Batman", "displayName": "Batman", "platform": "PS4", "sources": ["titles"]}
+    _seed_review(db_session, user, [sony], kind="title_fix")
+    cand = db_session.query(models.PsnReviewCandidate).filter_by(external_id="CUSA05332_00").one()
+    cand.proposed_title, cand.proposed_igdb_id, cand.proposal_status = "Batman: The Telltale Series", 14746, "pending"
+    db_session.commit()
+    assert client.post("/tools/psn-review/CUSA05332_00/confirm", data={"platforms": ["PS4"]}).status_code == 200
+
+    rel = db_session.query(models.GameRelease).filter_by(source="psn", external_id="CUSA05332_00").one()
+    assert rel.game.title == "Batman: The Telltale Series"
+
+    psn.import_merged(db_session, user, [{**sony, "playDuration": "PT5H0M0S"}])
+    db_session.expire_all()
+    rel = db_session.query(models.GameRelease).filter_by(source="psn", external_id="CUSA05332_00").one()
+    entry = db_session.query(models.UserLibraryEntry).filter_by(release_id=rel.id).one()
+    assert rel.game.title == "Batman: The Telltale Series", "a sync must not put Sony's name back"
+    assert entry.playtime_minutes == 300, "but it still refreshes the entry"
+    assert rel.raw_data["displayName"] == "Batman", "and Sony's name stays on record"
