@@ -7519,3 +7519,90 @@ def test_the_concept_path_refuses_a_different_game(db_session, monkeypatch):
     monkeypatch.setattr(igdb, "lookup_by_ps_concept", lambda cid, sec, concept: trove)
     p = psn._proposal_by_concept(user, {"name": "Shovel Knight: Treasure Trove", "conceptId": 203974}, [48])
     assert p["proposed_igdb_id"] == 8 and p["proposed_title"] == "Shovel Knight"
+
+
+def _confirm_with_art(client, db_session, ext_id, name, art_for=None, hero="https://sgdb.example/hero.png"):
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    user.psn_npsso, user.psn_online_id = "n" * 64, "dude"
+    db_session.commit()
+    item = {"npCommunicationId": ext_id, "name": name, "displayName": name, "platform": "PS4", "sources": ["titles"]}
+    _seed_review(db_session, user, [item])
+    cand = db_session.query(models.PsnReviewCandidate).filter_by(external_id=ext_id).one()
+    cand.thumbnail_url, cand.hero_url, cand.logo_url = "https://sgdb.example/grid.png", hero, "https://sgdb.example/logo.png"
+    if art_for:
+        cand.raw_data = {**cand.raw_data, "artForTitle": art_for}
+    db_session.commit()
+    return user
+
+
+def _entry_art(db_session, ext_id):
+    rel = db_session.query(models.GameRelease).filter_by(source="psn", external_id=ext_id).one()
+    entry = db_session.query(models.UserLibraryEntry).filter_by(release_id=rel.id).one()
+    db_session.refresh(entry)
+    return entry, {ua.artwork_type: ua.url for ua in entry.user_artwork}
+
+
+def test_psn_confirm_carries_the_review_rows_art_to_the_entry(client, db_session):
+    """The review row already shows SGDB art for the game; confirming used to
+    drop it, so the entry landed in the library bare until the next sync."""
+    _confirm_with_art(client, db_session, "NPWR_ART_00", "Art Game", art_for="Art Game")
+    r = client.post("/tools/psn-review/NPWR_ART_00/confirm", data={"platforms": ["PS4"]})
+    assert r.status_code == 200
+    _entry, art = _entry_art(db_session, "NPWR_ART_00")
+    assert art == {
+        "cover_h": "https://sgdb.example/grid.png",
+        "hero": "https://sgdb.example/hero.png",
+        "logo": "https://sgdb.example/logo.png",
+    }
+
+
+def test_psn_confirm_skips_art_fetched_under_another_name(client, db_session):
+    """Art found for the row's old name is another game's art."""
+    _confirm_with_art(client, db_session, "NPWR_ART_01", "Batman: The Telltale Series", art_for="Batman")
+    client.post("/tools/psn-review/NPWR_ART_01/confirm", data={"platforms": ["PS4"]})
+    assert _entry_art(db_session, "NPWR_ART_01")[1] == {}
+
+
+def test_psn_confirm_keeps_a_hero_stand_in_out_of_the_cover(client, db_session):
+    """A row with no wide grid uses its hero as the thumbnail; that's not a cover."""
+    user = _confirm_with_art(client, db_session, "NPWR_ART_02", "Big Sky", hero="https://sgdb.example/grid.png")
+    del user
+    client.post("/tools/psn-review/NPWR_ART_02/confirm", data={"platforms": ["PS4"]})
+    art = _entry_art(db_session, "NPWR_ART_02")[1]
+    assert "cover_h" not in art and art["hero"] == "https://sgdb.example/grid.png"
+
+
+def test_psn_carry_never_overwrites_art_the_entry_has(db_session):
+    from backend.psn import _carry_review_art
+
+    _seed_platforms(db_session)
+    user = models.User(name="carry", username="carry", api_token="c" * 20)
+    db_session.add(user)
+    db_session.flush()
+    pid = models.resolve_platform_id(db_session, "PS4")
+    game = models.Game(title="Kept")
+    db_session.add(game)
+    db_session.flush()
+    rel = models.GameRelease(game_id=game.id, platform="PS4", platform_id=pid, source="psn", external_id="NPWR_ART_03")
+    db_session.add(rel)
+    db_session.flush()
+    entry = models.UserLibraryEntry(user_id=user.id, release_id=rel.id, import_source="psn")
+    db_session.add(entry)
+    db_session.flush()
+    db_session.add(
+        models.UserArtwork(user_id=user.id, entry_id=entry.id, artwork_type="hero", source="sgdb", url="https://picked/hero.png")
+    )
+    db_session.commit()
+    db_session.refresh(entry)
+
+    class Cand:
+        raw_data = {}
+        thumbnail_url, hero_url, logo_url = "https://r/grid.png", "https://r/hero.png", None
+
+    item = {"npCommunicationId": "NPWR_ART_03", "name": "Kept", "displayName": "Kept"}
+    assert _carry_review_art(db_session, user, Cand(), item, pid) == 1
+    db_session.commit()
+    db_session.refresh(entry)
+    assert {ua.artwork_type: ua.url for ua in entry.user_artwork} == {"hero": "https://picked/hero.png", "cover_h": "https://r/grid.png"}

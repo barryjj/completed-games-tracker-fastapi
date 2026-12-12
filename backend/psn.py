@@ -3269,8 +3269,14 @@ def confirm_entry_decision(
         if platform_id is None:
             continue
         owner = _platform_owner(members, platform) or cand
-        if _import_one(db, user, _named(owner.raw_data or {}), platform_id) == "added":
+        named = _named(owner.raw_data or {})
+        result = _import_one(db, user, named, platform_id)
+        if result == "added":
             created += 1
+        if result != "conflict":
+            art_from = next((m for m in (owner, cand, *members) if m.thumbnail_url or m.hero_url or m.logo_url), None)
+            if art_from is not None:
+                _carry_review_art(db, user, art_from, named, platform_id)
         owned.setdefault(owner.external_id, []).append(platform)
 
     # Every member is decided by this one click. A record that created an entry
@@ -3303,6 +3309,58 @@ def confirm_entry_decision(
     )
     shown = proposer.proposed_title if accepted else cand.title
     return {"name": typed or shown, "created": created, "platforms": chosen, "siblings_stale": stale}
+
+
+# Review-row art column -> the library's artwork type for it.
+_REVIEW_ART_TYPES = (("thumbnail_url", "cover_h"), ("hero_url", "hero"), ("logo_url", "logo"))
+
+
+def _carry_review_art(db: Session, user: models.User, cand, item: dict, platform_id: int) -> int:
+    """Give a just-confirmed entry the SGDB art its review row already shows.
+
+    The review queue fetches a grid, hero and logo for every row, under the
+    IGDB-corrected name. Confirming used to drop all of it: the entry arrived
+    in the library bare and waited for the next sync's artwork fill (after
+    confirms that fill only ran once the whole queue was empty). Written as
+    UserArtwork with source "sgdb", exactly what that fill writes, and never
+    over art the entry already has. No vertical cover -- the queue doesn't
+    fetch one -- so grid-v still comes from the pane or the fill.
+
+    Returns the number of art rows written.
+    """
+    # Art fetched under a different name is a different game's art (#215's
+    # "Batman" vs "Batman: The Telltale Series") -- worse than none.
+    art_for = (cand.raw_data or {}).get("artForTitle")
+    name = item.get("displayName") or item.get("name") or ""
+    if art_for and titles.normalize_for_match(art_for) != titles.normalize_for_match(name):
+        return 0
+    db.flush()  # _import_one adds the entry without flushing; the app's sessions don't autoflush
+    entry = (
+        db.query(models.UserLibraryEntry)
+        .join(models.GameRelease, models.UserLibraryEntry.release_id == models.GameRelease.id)
+        .filter(
+            models.UserLibraryEntry.user_id == user.id,
+            models.GameRelease.source == "psn",
+            models.GameRelease.external_id == external_id_for(item),
+            models.GameRelease.platform_id == platform_id,
+        )
+        .first()
+    )
+    if entry is None:
+        return 0
+    have = {ua.artwork_type for ua in entry.user_artwork if ua.url}
+    written = 0
+    for column, art_type in _REVIEW_ART_TYPES:
+        url = getattr(cand, column)
+        if not url or art_type in have:
+            continue
+        # A row with no wide grid borrows its hero as the thumbnail; that crop
+        # is fine for a review list, not as the entry's cover.
+        if art_type == "cover_h" and url == cand.hero_url:
+            continue
+        db.add(models.UserArtwork(user_id=user.id, entry_id=entry.id, artwork_type=art_type, source="sgdb", url=url))
+        written += 1
+    return written
 
 
 def dismiss_entry_decision(db: Session, user: models.User, key: str) -> dict:
@@ -3354,7 +3412,18 @@ def import_played_only(db: Session, user: models.User, external_id: str) -> str:
     platform_id = platform_for_item(db, item)
     if platform_id is None:
         raise ValueError("Cannot resolve a platform for this entry.")
-    _import_one(db, user, item, platform_id)
+    if _import_one(db, user, item, platform_id) != "conflict":
+        cand = (
+            db.query(models.PsnReviewCandidate)
+            .filter(
+                models.PsnReviewCandidate.user_id == user.id,
+                models.PsnReviewCandidate.external_id == external_id,
+                models.PsnReviewCandidate.kind == "played_only",
+            )
+            .first()
+        )
+        if cand is not None:
+            _carry_review_art(db, user, cand, item, platform_id)
     db.commit()
     _record_decision(db, user.id, external_id, {"action": "imported"})
     return item.get("displayName") or item.get("name") or external_id
