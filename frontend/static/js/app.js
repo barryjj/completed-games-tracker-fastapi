@@ -412,7 +412,18 @@ function _initToast(el) {
   // nothing and then a 0.15s fade: slow to appear. With animation off, show()
   // only arms the autohide timer (and the pause on hover); the CSS entrance
   // plays the moment the toast is inserted.
-  var t = new bootstrap.Toast(el, { delay: 6000, animation: false });
+  // Success and info say "it happened" -- a glance is enough. Warnings and
+  // errors explain something (a row that came back), so they stay longer.
+  var brief = el.classList.contains('toast-success') || el.classList.contains('toast-info');
+  var t = new bootstrap.Toast(el, { delay: brief ? 3000 : 6000, animation: false });
+  // One success toast at a time: confirming row after row updates the one
+  // toast instead of stacking three over the buttons being clicked. Warnings
+  // and errors still stack, so none is missed.
+  if (el.classList.contains('toast-success') && el.parentNode) {
+    el.parentNode.querySelectorAll('.toast.toast-success').forEach(function(old) {
+      if (old !== el) old.remove();
+    });
+  }
   el.addEventListener('hidden.bs.toast', function() { el.remove(); });
   // Leaving -- timed out or closed -- fades instead of vanishing.
   el.addEventListener('hide.bs.toast', function(e) {

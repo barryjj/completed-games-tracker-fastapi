@@ -4987,12 +4987,29 @@ def test_toasts_animate_with_our_css_not_bootstraps(client, db_session):
     js = open("frontend/static/js/app.js").read()
     init = js[js.index("function _initToast(el)") :]
     init = init[: init.index("\n}\n")]
-    assert "new bootstrap.Toast(el, { delay: 6000, animation: false });" in init
+    assert "new bootstrap.Toast(el, { delay: brief ? 3000 : 6000, animation: false });" in init
     assert "el.classList.add('cgt-toast-out');" in init
     assert "classList.remove('show')" not in init
     css = open("frontend/static/css/theme.css").read()
     assert "animation: cgt-toast-in 0.12s ease-out;" in css
     assert "animation: cgt-toast-out 0.2s ease-in forwards;" in css
+
+
+def test_toasts_are_brief_single_and_compact():
+    """Success/info toasts last 3s (warnings/errors 6s), a new success toast
+    replaces the one showing instead of stacking over the buttons being
+    clicked, and the spacing is tighter than Bootstrap's defaults."""
+    from backend.pages_common import templates
+
+    js = open("frontend/static/js/app.js").read()
+    init = js[js.index("function _initToast(el)") :]
+    init = init[: init.index("\n}\n")]
+    assert "querySelectorAll('.toast.toast-success')" in init and "old.remove()" in init
+    toast = open(templates.env.loader.searchpath[0] + "/partials/_toast.html").read()
+    assert "data-bs-delay=\"{{ 3000 if kind in ('success', 'info') else 6000 }}\"" in toast
+    css = open("frontend/static/css/theme.css").read()
+    assert "#toast-container .toast { --bs-toast-spacing: 0.5rem; }" in css
+    assert "#toast-container .toast-body { flex: 1 1 auto; padding: 0.5rem 0.75rem; }" in css
 
 
 def test_import_row_actions_say_what_they_did_in_a_toast(client, db_session):

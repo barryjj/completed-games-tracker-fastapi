@@ -1069,6 +1069,14 @@ html[data-bs-theme="dark"]  .toast .btn-close { filter: invert(1) grayscale(100%
    simple "Header\nDelta\nTotals" strings instead of HTML. */
 .toast-body { white-space: pre-line; }
 
+/* Bootstrap's defaults read as loose for one- and two-line messages: 24px
+   between stacked toasts and 12px padding all round. And its markup puts
+   m-auto on the close button, which CENTRED it in the space the text left,
+   opening a wide gap; the body now takes that space and the × sits at the end. */
+#toast-container .toast { --bs-toast-spacing: 0.5rem; }  /* Bootstrap sets it on .toast itself */
+#toast-container .toast-body { flex: 1 1 auto; padding: 0.5rem 0.75rem; }
+#toast-container .toast .btn-close { margin: auto 0.75rem auto 0 !important; }
+
 /* Toast motion is ours, not Bootstrap's (its show() held the toast invisible
    for ~0.15s before a 0.15s fade -- see _initToast in app.js). In: the moment
    it lands, a quick fade with a slight rise. Out: a short fade. */
