@@ -86,7 +86,9 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   review, spreadsheet import, artwork. The yellow pending-matches badge lives on the Tools
   nav link. Anything the user *does* on a schedule belongs here.
 - **Settings** (`/settings`) — gear icon. Grouped left nav (`.cgt-settings-nav`, NOT tabs):
-  *Account* (Profile / Security / Appearance) + *Configuration* (Platforms, Integrations).
+  *Account* (Profile / Security / Appearance) + *Configuration* (Platforms, Integrations,
+  Artwork). Artwork is the local cache's setting (everything / large files only / off,
+  saved on change); its size, Clear and Retry failed are the Tools page's Artwork cache card.
   Section switching is client-side with `?section=` URL persistence. The Integrations
   section shows `.cgt-service-row` rows (status + Configure) — configuration only; actions
   live on Tools. Per-service configure pages stay at `/integrations/steam` etc. and light

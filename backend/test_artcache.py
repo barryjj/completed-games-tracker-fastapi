@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 import sqlite3
 import sys
 
@@ -202,3 +203,114 @@ def test_one_off_script_collects_each_shown_url_once_covers_first(tmp_path):
         "b": ["https://b/1", "https://b/2"],
         "c": ["https://c/1"],
     }
+
+
+def _sized_client(routes: dict, declare: bool = True) -> httpx.Client:
+    """Like _client, but can leave out Content-Length (as some servers do)."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status, body = routes.get(str(request.url), (404, b""))
+        if declare:
+            return httpx.Response(status, content=body)
+        return httpx.Response(status, stream=httpx.ByteStream(body), headers={"Transfer-Encoding": "chunked"})
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_large_only_skips_small_files_and_keeps_big_ones(cache_dir):
+    small_url, big_url, quiet_url = (f"https://cdn.example.test/{n}" for n in ("small.jpg", "big.png", "quiet.jpg"))
+    small, big = _jpeg(), _png(size=(900, 1350))
+    assert len(small) < artcache.LARGE_BYTES <= len(big)
+    artcache.set_mode("large")
+    assert artcache.get_mode() == "large"
+
+    assert artcache.download(small_url, _client({small_url: (200, small)}))["status"] == "small"
+    assert artcache.download(big_url, _client({big_url: (200, big)}))["status"] == "cached"
+    # No size header: read, then dropped for being small.
+    assert artcache.download(quiet_url, _sized_client({quiet_url: (200, small)}, declare=False))["status"] == "small"
+    assert artcache.is_small(small_url) and artcache.is_small(quiet_url)
+
+    # A skipped small file isn't queued again on every render...
+    queued = []
+    artcache.AUTO_DOWNLOAD = True
+    orig = artcache._queue.put
+    try:
+        artcache._queue.put = queued.append
+        artcache._worker = type("W", (), {"is_alive": lambda self: True})()
+        assert artcache.serve(small_url) == small_url
+        assert queued == []
+        # ...until the setting goes back to everything.
+        artcache.set_mode("all")
+        assert artcache.serve(small_url) == small_url
+        assert queued == [small_url]
+    finally:
+        artcache._queue.put = orig
+        artcache._worker = None
+        artcache.AUTO_DOWNLOAD = False
+    assert artcache.download(small_url, _client({small_url: (200, small)}))["status"] == "cached"
+    assert not artcache.is_small(small_url)
+
+
+def test_off_serves_remote_urls_and_fetches_nothing(cache_dir):
+    artcache.download(COVER, _client({COVER: (200, _png())}))
+    assert artcache.serve(COVER).startswith("/artwork/")
+    artcache.set_mode("off")
+    assert artcache.serve(COVER) == COVER
+    other = "https://cdn.example.test/other.png"
+    assert artcache.download(other, _client({other: (200, _png())}))["status"] == "off"
+    assert not artcache.local_name(other)
+    # The setting survives a restart (a fresh listing) and lives outside the
+    # folder, so Clear can't take it.
+    artcache.reset()
+    assert artcache.get_mode() == "off"
+    assert not (cache_dir / "artcache.json").exists()
+
+
+def test_clear_and_retry_failed_touch_only_their_own_files(cache_dir):
+    gone = "https://cdn.example.test/gone.png"
+    artcache.download(COVER, _client({COVER: (200, _png())}))
+    artcache.download(gone, _client({}))
+    (cache_dir / "notes.txt").write_text("not ours")
+    s = artcache.stats()
+    assert (s["files"], s["failed"]) == (1, 1) and s["bytes"] > 0
+
+    assert artcache.retry_failed() == 1
+    assert not artcache.is_failed(gone) and artcache.local_name(COVER)
+
+    artcache.download(gone, _client({}))
+    assert artcache.clear() == 2
+    assert artcache.serve(COVER) == COVER
+    assert sorted(os.listdir(cache_dir)) == ["notes.txt"]
+    assert artcache.stats()["files"] == 0
+
+
+def test_human_size():
+    assert artcache.human_size(512) == "512 B"
+    assert artcache.human_size(2048) == "2 KB"
+    assert artcache.human_size(7.6 * 1024**3) == "7.6 GB"
+
+
+def test_settings_and_tools_wire_up_the_cache(client, cache_dir):
+    from backend.test_pages import _signup_and_login
+
+    _signup_and_login(client)
+    page = client.get("/settings?section=artwork").text
+    assert 'data-section="artwork"' in page and 'id="section-artwork"' in page
+    assert re.search(r'value="all"\s+checked', page) and not re.search(r'value="(large|off)"\s+checked', page)
+
+    r = client.post("/settings/artwork-cache", data={"mode": "large"})
+    assert r.status_code == 200 and "only large files" in r.text
+    assert artcache.get_mode() == "large"
+    assert client.post("/settings/artwork-cache", data={"mode": "sometimes"}).status_code == 400
+    assert artcache.get_mode() == "large"
+
+    assert 'hx-get="/tools/artwork-cache"' in client.get("/tools").text
+    artcache.download(COVER, _client({COVER: (200, _png(size=(900, 1350)))}))
+    card = client.get("/tools/artwork-cache").text
+    assert "On disk" in card and "Large files only" in card
+
+    r = client.post("/tools/artwork-cache/clear")
+    assert r.status_code == 200 and r.headers["HX-Trigger"] == "cgt-artcache-changed"
+    assert "(1 file)" in r.text and not artcache.local_name(COVER)
+    r = client.post("/tools/artwork-cache/retry-failed")
+    assert r.status_code == 200 and r.headers["HX-Trigger"] == "cgt-artcache-changed"

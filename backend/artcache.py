@@ -28,12 +28,17 @@ of the two versions is kept.
 New art needs nothing special: any art a page shows that isn't cached is
 queued then. ``scripts/cache_artwork.py`` fills the cache for art that's
 already in the database, as a one-off.
+
+Settings -> Artwork picks what's cached (everything / large files only /
+off; see MODES). Tools -> Artwork cache shows its size and can clear it or
+retry the failures.
 """
 
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import logging
 import os
 import queue
@@ -64,9 +69,25 @@ _TIMEOUT = 30.0
 _PERMANENT_HTTP = {401, 403, 404, 410}
 _USER_AGENT = "completed-games-tracker/1.0 (artwork cache)"
 
+# What gets cached, set in Settings -> Artwork. Machine-wide, like the folder
+# itself, so it lives in a file beside the folder rather than on a user: two
+# users of one machine share one cache. Outside the folder so Clear can't
+# take it with the files.
+#   all   -- everything a page shows
+#   large -- only files of LARGE_BYTES or more: animated art and SGDB's big
+#            PNGs, the ones that glitch while they stream in. Steam's ~75 KB
+#            JPEGs load fine from Steam and aren't worth the disk.
+#   off   -- remote URLs, as before #142. Files already saved stay until
+#            cleared, but aren't used.
+MODES = ("all", "large", "off")
+DEFAULT_MODE = "all"
+LARGE_BYTES = 500 * 1024
+
 _lock = threading.Lock()
+_mode: str | None = None
 _index: dict[str, str] = {}  # key -> file name
 _failed: set[str] = set()
+_small: set[str] = set()  # skipped as small under "large"
 _dir_stamp: int | None = None
 _checked_at = 0.0
 # How stale the in-memory listing may get. The one-off script writes from
@@ -92,38 +113,80 @@ def _cacheable(url: str) -> bool:
 
 def reset() -> None:
     """Forget the listing (tests, after pointing CACHE_DIR elsewhere)."""
-    global _dir_stamp, _checked_at
+    global _dir_stamp, _checked_at, _mode
     with _lock:
         _index.clear()
         _failed.clear()
+        _small.clear()
         _queued.clear()
         _dir_stamp = None
         _checked_at = 0.0
+        _mode = None
+
+
+def _settings_path() -> str:
+    return os.path.join(os.path.dirname(CACHE_DIR), "artcache.json")
+
+
+def _read_mode() -> str:
+    try:
+        with open(_settings_path(), encoding="utf-8") as f:
+            mode = json.load(f).get("mode")
+    except (OSError, ValueError, AttributeError):
+        return DEFAULT_MODE
+    return mode if mode in MODES else DEFAULT_MODE
+
+
+def get_mode() -> str:
+    """The current setting. Re-read with the listing, so a change made in
+    another process (or by hand) is picked up within a few seconds."""
+    _refresh()
+    if _mode is None:
+        return _read_mode()
+    return _mode
+
+
+def set_mode(mode: str) -> None:
+    global _mode
+    if mode not in MODES:
+        raise ValueError(f"unknown artwork cache mode {mode!r}")
+    path = _settings_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        json.dump({"mode": mode}, f)
+    os.replace(path + ".part", path)
+    with _lock:
+        _mode = mode
 
 
 def _refresh(force: bool = False) -> None:
     """Re-list the folder if it changed. Cheap: one stat per few seconds."""
-    global _dir_stamp, _checked_at
+    global _dir_stamp, _checked_at, _mode
     now = time.monotonic()
     if not force and now - _checked_at < _RECHECK_SECONDS:
         return
     _checked_at = now
+    _mode = _read_mode()
     try:
         stamp = os.stat(CACHE_DIR).st_mtime_ns
     except FileNotFoundError:
         with _lock:
             _index.clear()
             _failed.clear()
+            _small.clear()
             _dir_stamp = None
         return
     if stamp == _dir_stamp:
         return
     index: dict[str, str] = {}
     failed: set[str] = set()
+    small: set[str] = set()
     for name in os.listdir(CACHE_DIR):
         stem, _, ext = name.partition(".")
         if ext == "failed":
             failed.add(stem)
+        elif ext == "small":
+            small.add(stem)
         elif _NAME_RE.match(name):
             index[stem] = name
     with _lock:
@@ -131,6 +194,8 @@ def _refresh(force: bool = False) -> None:
         _index.update(index)
         _failed.clear()
         _failed.update(failed)
+        _small.clear()
+        _small.update(small)
         _dir_stamp = stamp
 
 
@@ -145,19 +210,29 @@ def is_failed(url: str) -> bool:
     return key_for(url) in _failed
 
 
+def is_small(url: str) -> bool:
+    _refresh()
+    return key_for(url) in _small
+
+
 def serve(url: str | None) -> str | None:
     """The URL a page should use for this image.
 
     The local copy once it's fully downloaded; until then the remote URL,
-    exactly as before, with the URL queued so a later render has it.
+    exactly as before, with the URL queued so a later render has it. With
+    the cache off, always the remote URL.
     """
     if not url or not _cacheable(url):
+        return url
+    mode = get_mode()
+    if mode == "off":
         return url
     name = local_name(url)
     if name:
         return ROUTE + name
-    if not is_failed(url):
-        enqueue(url)
+    if is_failed(url) or (mode == "large" and is_small(url)):
+        return url
+    enqueue(url)
     return url
 
 
@@ -209,13 +284,25 @@ def shrink(data: bytes) -> tuple[bytes, str]:
     return data, ext
 
 
-def _mark_failed(url: str, reason: str) -> None:
+class _Small(Exception):
+    """Under "large": below LARGE_BYTES, so not worth keeping."""
+
+
+def _mark(url: str, kind: str, reason: str) -> None:
+    """Leave a {key}.failed / {key}.small marker so the URL isn't fetched again."""
     key = key_for(url)
     os.makedirs(CACHE_DIR, exist_ok=True)
-    with open(os.path.join(CACHE_DIR, f"{key}.failed"), "w", encoding="utf-8") as f:
+    with open(os.path.join(CACHE_DIR, f"{key}.{kind}"), "w", encoding="utf-8") as f:
         f.write(f"{url}\n{reason}\n")
     with _lock:
-        _failed.add(key)
+        (_failed if kind == "failed" else _small).add(key)
+
+
+def _declared_size(r: httpx.Response) -> int | None:
+    try:
+        return int(r.headers["content-length"])
+    except (KeyError, ValueError):
+        return None
 
 
 def new_client() -> httpx.Client:
@@ -225,19 +312,29 @@ def new_client() -> httpx.Client:
 def download(url: str, client: httpx.Client) -> dict:
     """Fetch, shrink and store one URL.
 
-    Returns {"status": "cached"|"exists"|"failed"|"retry", "original": n,
-    "stored": n, "reason": str}. Never raises for a bad URL or a network
-    error -- the caller is a loop over thousands of them.
+    Returns {"status": "cached"|"exists"|"small"|"failed"|"retry"|"off",
+    "original": n, "stored": n, "reason": str}. Never raises for a bad URL
+    or a network error -- the caller is a loop over thousands of them.
+
+    Under "large", a file the server says is small is left alone before its
+    body is read; without a size header it's read, then dropped if small.
     """
     key = key_for(url)
+    mode = get_mode()
+    if mode == "off":
+        return {"status": "off", "original": 0, "stored": 0, "reason": ""}
     if local_name(url):
         return {"status": "exists", "original": 0, "stored": 0, "reason": ""}
+    large_only = mode == "large"
     try:
         with client.stream("GET", url) as r:
             if r.status_code in _PERMANENT_HTTP:
                 raise _Failed(f"HTTP {r.status_code}")
             if r.status_code != 200:
                 return {"status": "retry", "original": 0, "stored": 0, "reason": f"HTTP {r.status_code}"}
+            declared = _declared_size(r)
+            if large_only and declared is not None and declared < LARGE_BYTES:
+                raise _Small(f"{declared} bytes")
             chunks, size = [], 0
             for chunk in r.iter_bytes():
                 size += len(chunk)
@@ -245,9 +342,14 @@ def download(url: str, client: httpx.Client) -> dict:
                     raise _Failed(f"larger than {_MAX_BYTES // (1024 * 1024)} MB")
                 chunks.append(chunk)
         data = b"".join(chunks)
+        if large_only and len(data) < LARGE_BYTES:
+            raise _Small(f"{len(data)} bytes")
         body, ext = shrink(data)
+    except _Small as e:
+        _mark(url, "small", str(e))
+        return {"status": "small", "original": 0, "stored": 0, "reason": str(e)}
     except _Failed as e:
-        _mark_failed(url, str(e))
+        _mark(url, "failed", str(e))
         return {"status": "failed", "original": 0, "stored": 0, "reason": str(e)}
     except httpx.HTTPError as e:
         return {"status": "retry", "original": 0, "stored": 0, "reason": type(e).__name__}
@@ -258,13 +360,82 @@ def download(url: str, client: httpx.Client) -> dict:
     with open(part, "wb") as f:
         f.write(body)
     os.replace(part, os.path.join(CACHE_DIR, name))
-    stale_marker = os.path.join(CACHE_DIR, f"{key}.failed")
-    if os.path.exists(stale_marker):
-        os.remove(stale_marker)
+    for kind in ("failed", "small"):
+        stale_marker = os.path.join(CACHE_DIR, f"{key}.{kind}")
+        if os.path.exists(stale_marker):
+            os.remove(stale_marker)
     with _lock:
         _index[key] = name
         _failed.discard(key)
+        _small.discard(key)
     return {"status": "cached", "original": len(data), "stored": len(body), "reason": ""}
+
+
+# ── Settings / Tools ──────────────────────────────────────────────────────────
+
+_OWN_FILE_RE = re.compile(r"^[0-9a-f]{32}\.(jpg|png|webp|gif|failed|small)(\.part)?$")
+
+
+def stats() -> dict:
+    """Counts for the Tools card. One pass over the folder: ~50k entries
+    is a fraction of a second, which is why the card loads it separately."""
+    out = {"files": 0, "bytes": 0, "failed": 0, "small": 0, "mode": get_mode()}
+    try:
+        it = os.scandir(CACHE_DIR)
+    except FileNotFoundError:
+        return out
+    with it:
+        for e in it:
+            if e.name.endswith(".failed"):
+                out["failed"] += 1
+            elif e.name.endswith(".small"):
+                out["small"] += 1
+            elif _NAME_RE.match(e.name):
+                out["files"] += 1
+                out["bytes"] += e.stat().st_size
+    return out
+
+
+def human_size(n: float) -> str:
+    """1,234,567,890 -> "1.1 GB" (binary units, one decimal from MB up)."""
+    if n < 1024:
+        return f"{int(n)} B"
+    for unit in ("KB", "MB", "GB", "TB"):
+        n /= 1024
+        if n < 1024 or unit == "TB":
+            return f"{n:.0f} {unit}" if unit == "KB" else f"{n:.1f} {unit}"
+    return f"{n:.1f} TB"
+
+
+def _remove(predicate) -> int:
+    """Delete this module's own files that match; nothing else in the folder."""
+    removed = 0
+    try:
+        names = os.listdir(CACHE_DIR)
+    except FileNotFoundError:
+        return 0
+    for name in names:
+        if _OWN_FILE_RE.match(name) and predicate(name):
+            try:
+                os.remove(os.path.join(CACHE_DIR, name))
+                removed += 1
+            except FileNotFoundError:
+                pass
+    with _lock:
+        _queued.clear()
+    _refresh(force=True)
+    return removed
+
+
+def clear() -> int:
+    """Delete every cached file and marker. Pages fall back to remote URLs
+    and refill the cache as they're viewed (unless it's off)."""
+    return _remove(lambda name: True)
+
+
+def retry_failed() -> int:
+    """Drop the failure markers, so those URLs are tried again."""
+    return _remove(lambda name: name.endswith(".failed"))
 
 
 def enqueue(url: str) -> None:

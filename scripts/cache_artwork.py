@@ -90,21 +90,24 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="show what would be fetched, fetch nothing")
     args = ap.parse_args()
 
+    artcache._refresh(force=True)
+    mode = artcache.get_mode()
+    if mode == "off":
+        print("The artwork cache is off (Settings -> Artwork), so there's nothing to fetch.")
+        return 0
     types = {t.strip() for t in args.types.split(",") if t.strip()} or None
     urls = collect(args.db, types)
-    artcache._refresh(force=True)
     if args.retry_failed:
-        for url in urls:
-            marker = os.path.join(artcache.CACHE_DIR, f"{artcache.key_for(url)}.failed")
-            if os.path.exists(marker):
-                os.remove(marker)
-        artcache._refresh(force=True)
+        artcache.retry_failed()
     have = sum(1 for u in urls if artcache.local_name(u))
     failed = sum(1 for u in urls if artcache.is_failed(u))
-    todo = [u for u in urls if not artcache.local_name(u) and not artcache.is_failed(u)]
+    small = sum(1 for u in urls if artcache.is_small(u)) if mode == "large" else 0
+    todo = [u for u in urls if not artcache.local_name(u) and not artcache.is_failed(u) and not (mode == "large" and artcache.is_small(u))]
     if args.limit:
         todo = todo[: args.limit]
-    print(f"{len(urls)} art URLs: {have} cached, {failed} marked failed, {len(todo)} to fetch")
+    print(f"{len(urls)} art URLs: {have} cached, {failed} marked failed, {small} skipped as small, {len(todo)} to fetch")
+    if mode == "large":
+        print(f"large files only (Settings -> Artwork): anything under {artcache.LARGE_BYTES // 1024} KB is skipped")
     print(f"cache folder: {artcache.CACHE_DIR}")
     if args.dry_run or not todo:
         return 0
@@ -143,7 +146,7 @@ def main() -> int:
                 rate = i / max(time.monotonic() - start, 0.001)
                 left = (len(todo) - i) / rate if rate else 0
                 print(
-                    f"{i}/{len(todo)}  cached {tally['cached']}  failed {tally['failed']}  "
+                    f"{i}/{len(todo)}  cached {tally['cached']}  small {tally['small']}  failed {tally['failed']}  "
                     f"retry later {tally['retry']}  |  {human(sizes['original'])} downloaded, "
                     f"{human(sizes['stored'])} stored  |  ~{left / 60:.0f} min left",
                     flush=True,

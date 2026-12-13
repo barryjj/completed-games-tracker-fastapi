@@ -18,7 +18,9 @@ from backend.models import get_db
 # Pointed at an empty folder, so files cached on this machine can't turn a
 # test's remote URL into /artwork/…, and with its background downloader off:
 # every page render would otherwise queue real fetches.
-artcache.CACHE_DIR = tempfile.mkdtemp(prefix="cgt-artcache-")
+# One level down, so its settings file (kept beside the folder) lands in this
+# temp dir too rather than in the system's.
+artcache.CACHE_DIR = os.path.join(tempfile.mkdtemp(prefix="cgt-artcache-"), "artwork")
 artcache.AUTO_DOWNLOAD = False
 
 # ── The suite must not touch the network (#201) ─────────────────────────────

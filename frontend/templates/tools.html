@@ -193,6 +193,32 @@
     </div>
   </div>
 
+  {# ── Artwork cache (#142) ──────────────────────────────────────────── #}
+  <div class="cgt-tool-card">
+    <div class="cgt-tool-card__title">Artwork cache</div>
+    {# Numbers load after the page (one pass over ~50k files) and re-load
+       when Clear or Retry fires cgt-artcache-changed. #}
+    <div id="art-cache-stats" hx-get="/tools/artwork-cache"
+         hx-trigger="load, cgt-artcache-changed from:body" hx-swap="innerHTML">
+      <div class="cgt-tool-stats">
+        <div class="cgt-tool-stat cgt-tool-stat--muted">
+          <div class="cgt-tool-stat__value">&hellip;</div>
+          <div class="cgt-tool-stat__label">On disk</div>
+        </div>
+      </div>
+    </div>
+    <div class="cgt-tool-card__body text-secondary">
+      Art saved on this computer so pages load it locally. What gets saved is set under Settings &rarr; Artwork.
+    </div>
+    <div class="cgt-tool-card__actions">
+      <button type="button" class="btn btn-surface btn-sm" hx-post="/tools/artwork-cache/retry-failed"
+              hx-swap="none" hx-disabled-elt="this">Retry failed</button>
+      <button type="button" class="btn btn-surface btn-sm" hx-post="/tools/artwork-cache/clear"
+              hx-swap="none" hx-disabled-elt="this"
+              hx-confirm="Delete every saved image? Art loads from the web again, and is saved again as pages show it.">Clear cache</button>
+    </div>
+  </div>
+
   {# ── PSN sync ───────────────────────────────────────────────────────── #}
   <div class="cgt-tool-card">
     <div class="cgt-tool-card__title">

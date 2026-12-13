@@ -1,0 +1,18 @@
+{# Tools -> Artwork cache numbers (#142). s = artcache.stats() plus "size". #}
+<div class="cgt-tool-stats">
+  <div class="cgt-tool-stat {{ 'cgt-tool-stat--lavender' if s.files else 'cgt-tool-stat--muted' }}">
+    <div class="cgt-tool-stat__value">{{ s.size }}</div>
+    <div class="cgt-tool-stat__label">On disk</div>
+  </div>
+  <div class="cgt-tool-stat {{ 'cgt-tool-stat--teal' if s.files else 'cgt-tool-stat--muted' }}">
+    <div class="cgt-tool-stat__value">{{ "{:,}".format(s.files) }}</div>
+    <div class="cgt-tool-stat__label">Images</div>
+  </div>
+  <div class="cgt-tool-stat {{ 'cgt-tool-stat--maroon' if s.failed else 'cgt-tool-stat--muted' }}">
+    <div class="cgt-tool-stat__value">{{ "{:,}".format(s.failed) }}</div>
+    <div class="cgt-tool-stat__label">Failed</div>
+  </div>
+</div>
+{% if s.mode != "all" %}
+<div class="cgt-tool-card__meta">{{ "Off" if s.mode == "off" else "Large files only" }} &middot; set under Settings &rarr; Artwork</div>
+{% endif %}

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.orm import Session, joinedload
 
-from . import models, users
+from . import artcache, models, users
 from .models import get_db
 from .pages_common import _base_ctx, _get_all_platforms, get_web_user, templates
 
@@ -61,14 +61,46 @@ def settings_page(
             "platforms": platforms,
             "ctp_accents": models.CTP_ACCENTS,
             "has_library_platforms": has_library_platforms,
+            "art_cache_mode": artcache.get_mode(),
+            "art_cache_large_kb": artcache.LARGE_BYTES // 1024,
             **_base_ctx(db, current_user, request),
         },
     )
 
 
+_ART_CACHE_SAVED = {
+    "all": "Artwork cache: everything pages show is saved locally.",
+    "large": "Artwork cache: only large files are saved locally.",
+    "off": "Artwork cache off. Art loads from the web; saved files stay until cleared on Tools.",
+}
+
+
+@router.post("/settings/artwork-cache")
+def set_artwork_cache_mode(
+    request: Request,
+    mode: str = Form(...),
+    current_user: models.User = Depends(get_web_user),
+):
+    """What the local artwork cache keeps (#142). Machine-wide, so it's a
+    file beside the cache rather than a column on the user."""
+    if mode not in artcache.MODES:
+        return templates.TemplateResponse(
+            request=request,
+            name="partials/_toast.html",
+            context={"kind": "danger", "body": "Unknown artwork cache setting."},
+            status_code=400,
+        )
+    artcache.set_mode(mode)
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/_toast.html",
+        context={"kind": "success", "body": _ART_CACHE_SAVED[mode]},
+    )
+
+
 # Section names of the settings page — also the complete set of legal
 # ?section= values for the /account -> /settings redirect below.
-_SETTINGS_SECTIONS = {"profile", "security", "appearance", "platforms", "integrations"}
+_SETTINGS_SECTIONS = {"profile", "security", "appearance", "platforms", "integrations", "artwork"}
 
 
 @router.get("/account")

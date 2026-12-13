@@ -13,6 +13,7 @@
     <div class="cgt-settings-nav__group">Configuration</div>
     <a class="cgt-settings-nav__item" data-section="platforms" href="?section=platforms">Platforms</a>
     <a class="cgt-settings-nav__item" data-section="integrations" href="?section=integrations">Integrations</a>
+    <a class="cgt-settings-nav__item" data-section="artwork" href="?section=artwork">Artwork</a>
 
     <div class="cgt-settings-nav__group">Session</div>
     {# Plain link, not a section — the navbar dropdown is gone, so this is
@@ -284,6 +285,33 @@
         </div>
         <a href="/integrations/psn" class="btn btn-surface btn-sm">Configure</a>
       </div>
+    </div>
+
+    <!-- Artwork cache (#142). Configuration only: its size, Clear and Retry
+         live on the Tools page's Artwork cache card. Saves on change. -->
+    <div id="section-artwork" class="settings-section" hidden>
+      <p class="section-heading">Artwork Cache</p>
+      <p class="text-secondary small mb-3">
+        Covers, heroes and logos are saved to this computer the first time a page
+        shows them, so they load locally instead of downloading again. Size,
+        Clear and Retry are on the <a href="/tools">Tools</a> page.
+      </p>
+      <form hx-post="/settings/artwork-cache" hx-trigger="change" hx-swap="none">
+        {% for value, label, help in [
+             ("all", "Everything", "Every image a page shows. Smoothest browsing; uses the most disk, several GB for a large library."),
+             ("large", "Large files only", "Animated art and images over " ~ art_cache_large_kb ~ " KB, the ones that stutter while they load. Small images load from the web."),
+             ("off", "Off", "Art loads from the web every time. Files already saved stay on disk until cleared on Tools."),
+           ] %}
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="radio" name="mode" id="art-cache-{{ value }}" value="{{ value }}"
+                 {% if art_cache_mode == value %}checked{% endif %}>
+          <label class="form-check-label" for="art-cache-{{ value }}">
+            <span class="fw-semibold small">{{ label }}</span>
+            <span class="d-block small text-secondary">{{ help }}</span>
+          </label>
+        </div>
+        {% endfor %}
+      </form>
     </div>
 
   </div>
