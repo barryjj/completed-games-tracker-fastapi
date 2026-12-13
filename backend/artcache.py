@@ -45,6 +45,7 @@ import queue
 import re
 import threading
 import time
+import warnings
 from urllib.parse import urlsplit
 
 import httpx
@@ -63,7 +64,13 @@ AUTO_DOWNLOAD = True
 _NAME_RE = re.compile(r"^[0-9a-f]{32}\.(jpg|png|webp|gif)$")
 _MEDIA_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp", "gif": "image/gif"}
 _FORMAT_EXT = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp", "GIF": "gif"}
-_MAX_BYTES = 40 * 1024 * 1024  # an animated SGDB hero can be ~20 MB
+# A guard against a runaway download, not a judgement on art: SGDB's animated
+# grids and heroes run past 40 MB (26 of them did on the first full run), and
+# those are the files that stutter worst without a local copy.
+_MAX_BYTES = 200 * 1024 * 1024
+# Above this many pixels an image is kept as it came: decoding one to re-encode
+# would take hundreds of MB of memory for a file that's already the original.
+_REENCODE_MAX_PIXELS = 40_000_000
 _TIMEOUT = 30.0
 # A gone image. Anything else (timeouts, 429, 5xx) is worth another try.
 _PERMANENT_HTTP = {401, 403, 404, 410}
@@ -256,18 +263,45 @@ def path_for(name: str) -> tuple[str, str] | None:
     return path, _MEDIA_TYPES[stored.rsplit(".", 1)[1]]
 
 
+def _sniff_ext(data: bytes) -> str | None:
+    """The image type from a file's first bytes, without decoding it."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 def shrink(data: bytes) -> tuple[bytes, str]:
-    """(bytes to store, extension). Raises _Failed for a non-image."""
+    """(bytes to store, extension). Raises _Failed for a non-image.
+
+    A file Pillow won't open but whose first bytes say PNG/JPEG/GIF/WebP is
+    kept exactly as it came: browsers show it fine. Two real cases from the
+    first full run -- SGDB logos of 200-280 million pixels, which Pillow
+    refuses as possible "decompression bombs", and a 600x900 grid whose
+    embedded Photoshop metadata block Pillow rejects. Huge images that do
+    open are kept as they came too, rather than decoded to re-encode.
+    """
     try:
-        im = Image.open(io.BytesIO(data))
-        fmt = im.format
-        animated = bool(getattr(im, "is_animated", False))
-    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as e:
-        raise _Failed(f"not an image: {e}") from e
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            im = Image.open(io.BytesIO(data))
+            fmt = im.format
+            animated = bool(getattr(im, "is_animated", False))
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as e:
+        ext = _sniff_ext(data)
+        if ext is None:
+            raise _Failed(f"not an image: {e}") from e
+        _logger.debug("artcache: kept as-is, Pillow refused it: %s", e)
+        return data, ext
     ext = _FORMAT_EXT.get(fmt or "")
     if ext is None:
         raise _Failed(f"unsupported image format {fmt}")
-    if animated or fmt in ("JPEG", "WEBP"):
+    if animated or fmt in ("JPEG", "WEBP") or im.width * im.height > _REENCODE_MAX_PIXELS:
         return data, ext
     try:
         alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)

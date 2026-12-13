@@ -331,3 +331,31 @@ def test_settings_artwork_section_holds_the_whole_cache(client, cache_dir):
     r = client.post("/settings/artwork-cache/retry-failed")
     assert r.status_code == 200 and r.headers["HX-Trigger"] == "cgt-artcache-changed"
     assert "No failed images" in r.text
+
+
+def test_real_images_pillow_refuses_are_kept_as_they_came(cache_dir, monkeypatch):
+    """From the first full run: logos too big for Pillow to open safely, and a
+    grid whose embedded metadata Pillow rejects. Browsers show both; they're
+    stored untouched instead of failing."""
+    # A PNG Pillow can't parse past its signature.
+    odd_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    assert artcache.shrink(odd_png) == (odd_png, "png")
+    # Too many pixels to open: refused as a possible decompression bomb.
+    png = _png(size=(300, 450))
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+    assert artcache.shrink(png) == (png, "png")
+    monkeypatch.undo()
+    # Opens, but too big to decode for a re-encode.
+    monkeypatch.setattr(artcache, "_REENCODE_MAX_PIXELS", 1000)
+    assert artcache.shrink(png) == (png, "png")
+    # Something that isn't an image at all still fails.
+    with pytest.raises(artcache._Failed):
+        artcache.shrink(b"<html>not found</html>")
+
+
+def test_the_size_cap_fits_big_animated_art_but_still_stops_runaways(cache_dir, monkeypatch):
+    assert artcache._MAX_BYTES >= 200 * 1024 * 1024
+    monkeypatch.setattr(artcache, "_MAX_BYTES", 1000)
+    url = "https://cdn.example.test/huge.webp"
+    res = artcache.download(url, _client({url: (200, _animated_webp() + b"\0" * 2000)}))
+    assert res["status"] == "failed" and "larger than" in res["reason"]
