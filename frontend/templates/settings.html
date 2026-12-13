@@ -287,31 +287,64 @@
       </div>
     </div>
 
-    <!-- Artwork cache (#142). Configuration only: its size, Clear and Retry
-         live on the Tools page's Artwork cache card. Saves on change. -->
+    <!-- Artwork cache (#142). Everything about the cache is here: its size,
+         the two switches, Clear and Retry. Upkeep on a setting, not something
+         you do to the library, so none of it is on Tools. -->
     <div id="section-artwork" class="settings-section" hidden>
       <p class="section-heading">Artwork Cache</p>
       <p class="text-secondary small mb-3">
         Covers, heroes and logos are saved to this computer the first time a page
-        shows them, so they load locally instead of downloading again. Size,
-        Clear and Retry are on the <a href="/tools">Tools</a> page.
+        shows them, so they load locally instead of downloading again.
       </p>
-      <form hx-post="/settings/artwork-cache" hx-trigger="change" hx-swap="none">
-        {% for value, label, help in [
-             ("all", "Everything", "Every image a page shows. Smoothest browsing; uses the most disk, several GB for a large library."),
-             ("large", "Large files only", "Animated art and images over " ~ art_cache_large_kb ~ " KB, the ones that stutter while they load. Small images load from the web."),
-             ("off", "Off", "Art loads from the web every time. Files already saved stay on disk until cleared on Tools."),
-           ] %}
-        <div class="form-check mb-2">
-          <input class="form-check-input" type="radio" name="mode" id="art-cache-{{ value }}" value="{{ value }}"
-                 {% if art_cache_mode == value %}checked{% endif %}>
-          <label class="form-check-label" for="art-cache-{{ value }}">
-            <span class="fw-semibold small">{{ label }}</span>
-            <span class="d-block small text-secondary">{{ help }}</span>
+
+      {# Numbers load after the page (one pass over ~50k files) and re-load
+         when Clear or Retry fires cgt-artcache-changed. #}
+      <div id="art-cache-stats" class="mb-3" hx-get="/settings/artwork-cache/stats"
+           hx-trigger="load, cgt-artcache-changed from:body" hx-swap="innerHTML">
+        <div class="cgt-tool-stats">
+          <div class="cgt-tool-stat cgt-tool-stat--muted">
+            <div class="cgt-tool-stat__value">&hellip;</div>
+            <div class="cgt-tool-stat__label">On disk</div>
+          </div>
+        </div>
+      </div>
+
+      {# Saves on change. The what-to-save choice is greyed out while the
+         cache is off: a disabled fieldset doesn't post, and the server reads
+         a missing "enabled" as off either way. #}
+      <form hx-post="/settings/artwork-cache" hx-trigger="change" hx-swap="none" class="mb-3">
+        <div class="form-check form-switch mb-2">
+          <input class="form-check-input" type="checkbox" role="switch" name="enabled" value="on"
+                 id="art-cache-enabled" {% if art_cache_mode != "off" %}checked{% endif %}
+                 onchange="document.getElementById('art-cache-scope').disabled = !this.checked">
+          <label class="form-check-label" for="art-cache-enabled">
+            <span class="fw-semibold small">Save artwork on this computer</span>
+            <span class="d-block small text-secondary">Off: art loads from the web every time. Files already saved stay until cleared.</span>
           </label>
         </div>
-        {% endfor %}
+        <fieldset id="art-cache-scope" class="ms-4" {% if art_cache_mode == "off" %}disabled{% endif %}>
+          <div class="btn-group btn-group-sm mb-1" role="group" aria-label="What to save">
+            <input type="radio" class="btn-check" name="scope" value="all" id="art-cache-scope-all" autocomplete="off"
+                   {% if art_cache_mode != "large" %}checked{% endif %}>
+            <label class="btn btn-surface" for="art-cache-scope-all">Everything</label>
+            <input type="radio" class="btn-check" name="scope" value="large" id="art-cache-scope-large" autocomplete="off"
+                   {% if art_cache_mode == "large" %}checked{% endif %}>
+            <label class="btn btn-surface" for="art-cache-scope-large">Large files only</label>
+          </div>
+          <div class="small text-secondary">
+            Large files only: animated art and images over {{ art_cache_large_kb }} KB, the ones that
+            stutter while they load. Small images load from the web.
+          </div>
+        </fieldset>
       </form>
+
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-surface btn-sm" hx-post="/settings/artwork-cache/retry-failed"
+                hx-swap="none" hx-disabled-elt="this">Retry failed</button>
+        <button type="button" class="btn btn-surface btn-sm" hx-post="/settings/artwork-cache/clear"
+                hx-swap="none" hx-disabled-elt="this"
+                hx-confirm="Delete every saved image? Art loads from the web again, and is saved again as pages show it.">Clear cache</button>
+      </div>
     </div>
 
   </div>

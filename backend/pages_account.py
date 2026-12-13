@@ -2,8 +2,11 @@
 section, the account redirect, platform edit/alias CRUD, and the credential
 changes (display name, username, password, delete account).
 
-Moved verbatim out of `pages.py` — no behaviour changes.
+Moved verbatim out of `pages.py` — no behaviour changes. Since then: the
+Artwork section's routes (the local artwork cache, #142).
 """
+
+import asyncio
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse, Response
@@ -68,34 +71,64 @@ def settings_page(
     )
 
 
+# ── Settings -> Artwork: the local artwork cache (#142) ──────────────────────
+# Everything about the cache lives here -- the setting, its size, Clear and
+# Retry. They're upkeep on a setting, not something you do to the library,
+# so they stay off the Tools page.
+
 _ART_CACHE_SAVED = {
-    "all": "Artwork cache: everything pages show is saved locally.",
-    "large": "Artwork cache: only large files are saved locally.",
-    "off": "Artwork cache off. Art loads from the web; saved files stay until cleared on Tools.",
+    "all": "Artwork cache on: everything pages show is saved locally.",
+    "large": "Artwork cache on, large files only.",
+    "off": "Artwork cache off. Art loads from the web; saved files stay until cleared.",
 }
+
+
+def _art_cache_toast(request: Request, body: str, refresh: bool = False) -> Response:
+    resp = templates.TemplateResponse(request=request, name="partials/_toast.html", context={"kind": "success", "body": body})
+    if refresh:
+        # The section's numbers re-read themselves on this event.
+        resp.headers["HX-Trigger"] = "cgt-artcache-changed"
+    return resp
 
 
 @router.post("/settings/artwork-cache")
 def set_artwork_cache_mode(
     request: Request,
-    mode: str = Form(...),
+    enabled: str | None = Form(None),
+    scope: str = Form("all"),
     current_user: models.User = Depends(get_web_user),
 ):
-    """What the local artwork cache keeps (#142). Machine-wide, so it's a
-    file beside the cache rather than a column on the user."""
-    if mode not in artcache.MODES:
-        return templates.TemplateResponse(
-            request=request,
-            name="partials/_toast.html",
-            context={"kind": "danger", "body": "Unknown artwork cache setting."},
-            status_code=400,
-        )
+    """The on/off switch and the Everything | Large files only choice. Off
+    wins; the choice is greyed out while off, so it doesn't post then.
+    Machine-wide, so it's a file beside the cache rather than a column on
+    the user."""
+    mode = "off" if not enabled else ("large" if scope == "large" else "all")
     artcache.set_mode(mode)
-    return templates.TemplateResponse(
-        request=request,
-        name="partials/_toast.html",
-        context={"kind": "success", "body": _ART_CACHE_SAVED[mode]},
-    )
+    return _art_cache_toast(request, _ART_CACHE_SAVED[mode])
+
+
+@router.get("/settings/artwork-cache/stats")
+async def artwork_cache_stats(request: Request, current_user: models.User = Depends(get_web_user)):
+    """The section's numbers. Loaded after the page: one pass over ~50k files."""
+    stats = await asyncio.to_thread(artcache.stats)
+    stats["size"] = artcache.human_size(stats["bytes"])
+    return templates.TemplateResponse(request=request, name="partials/_art_cache_stats.html", context={"s": stats})
+
+
+@router.post("/settings/artwork-cache/clear")
+async def artwork_cache_clear(request: Request, current_user: models.User = Depends(get_web_user)):
+    removed = await asyncio.to_thread(artcache.clear)
+    files = f"{removed:,} file" + ("" if removed == 1 else "s")
+    return _art_cache_toast(request, f"Artwork cache cleared ({files}). Art reloads from the web as you browse.", refresh=True)
+
+
+@router.post("/settings/artwork-cache/retry-failed")
+async def artwork_cache_retry_failed(request: Request, current_user: models.User = Depends(get_web_user)):
+    cleared = await asyncio.to_thread(artcache.retry_failed)
+    if not cleared:
+        return _art_cache_toast(request, "No failed images to retry.", refresh=True)
+    images = f"{cleared:,} failed image" + ("" if cleared == 1 else "s")
+    return _art_cache_toast(request, f"{images} will be tried again as pages show them.", refresh=True)
 
 
 # Section names of the settings page — also the complete set of legal

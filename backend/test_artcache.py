@@ -290,27 +290,44 @@ def test_human_size():
     assert artcache.human_size(7.6 * 1024**3) == "7.6 GB"
 
 
-def test_settings_and_tools_wire_up_the_cache(client, cache_dir):
+def test_settings_artwork_section_holds_the_whole_cache(client, cache_dir):
+    """The setting, its numbers, Clear and Retry all live in Settings ->
+    Artwork: upkeep on a setting, not something you do to the library, so
+    none of it is on Tools."""
     from backend.test_pages import _signup_and_login
 
     _signup_and_login(client)
     page = client.get("/settings?section=artwork").text
     assert 'data-section="artwork"' in page and 'id="section-artwork"' in page
-    assert re.search(r'value="all"\s+checked', page) and not re.search(r'value="(large|off)"\s+checked', page)
+    # Default: on, Everything; the choice is live (not greyed out).
+    assert re.search(r'id="art-cache-enabled"\s+checked', page)
+    assert re.search(r'value="all" id="art-cache-scope-all" autocomplete="off"\s+checked', page)
+    assert not re.search(r'id="art-cache-scope"[^>]*disabled', page)
+    assert 'hx-get="/settings/artwork-cache/stats"' in page
+    assert "artwork-cache" not in client.get("/tools").text
 
-    r = client.post("/settings/artwork-cache", data={"mode": "large"})
-    assert r.status_code == 200 and "only large files" in r.text
-    assert artcache.get_mode() == "large"
-    assert client.post("/settings/artwork-cache", data={"mode": "sometimes"}).status_code == 400
-    assert artcache.get_mode() == "large"
+    def save(**form):
+        r = client.post("/settings/artwork-cache", data=form)
+        assert r.status_code == 200
+        return r
 
-    assert 'hx-get="/tools/artwork-cache"' in client.get("/tools").text
+    assert "large files only" in save(enabled="on", scope="large").text
+    assert artcache.get_mode() == "large"
+    # Off: the greyed-out choice doesn't post, and off wins whatever it holds.
+    assert "cache off" in save().text
+    assert artcache.get_mode() == "off"
+    page = client.get("/settings?section=artwork").text
+    assert re.search(r'id="art-cache-scope"[^>]*disabled', page)
+    save(enabled="on", scope="all")
+    assert artcache.get_mode() == "all"
+
     artcache.download(COVER, _client({COVER: (200, _png(size=(900, 1350)))}))
-    card = client.get("/tools/artwork-cache").text
-    assert "On disk" in card and "Large files only" in card
+    numbers = client.get("/settings/artwork-cache/stats").text
+    assert "On disk" in numbers and "Images" in numbers
 
-    r = client.post("/tools/artwork-cache/clear")
+    r = client.post("/settings/artwork-cache/clear")
     assert r.status_code == 200 and r.headers["HX-Trigger"] == "cgt-artcache-changed"
     assert "(1 file)" in r.text and not artcache.local_name(COVER)
-    r = client.post("/tools/artwork-cache/retry-failed")
+    r = client.post("/settings/artwork-cache/retry-failed")
     assert r.status_code == 200 and r.headers["HX-Trigger"] == "cgt-artcache-changed"
+    assert "No failed images" in r.text

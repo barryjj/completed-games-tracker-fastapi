@@ -87,8 +87,13 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   nav link. Anything the user *does* on a schedule belongs here.
 - **Settings** (`/settings`) — gear icon. Grouped left nav (`.cgt-settings-nav`, NOT tabs):
   *Account* (Profile / Security / Appearance) + *Configuration* (Platforms, Integrations,
-  Artwork). Artwork is the local cache's setting (everything / large files only / off,
-  saved on change); its size, Clear and Retry failed are the Tools page's Artwork cache card.
+  Artwork). Artwork holds the whole local cache, self-contained: its numbers on top, an
+  on/off switch with an Everything | Large files only toggle (saved on change), and
+  Retry failed / Clear cache.
+- **Tools vs Settings:** Tools is for things you *do to the library*: sync it, review
+  matches, look up missing artwork. Upkeep on a setting (clearing a cache, retrying its
+  failures) stays with that setting, even though it's a button. Nobody needs to see it
+  every time they open Tools.
   Section switching is client-side with `?section=` URL persistence. The Integrations
   section shows `.cgt-service-row` rows (status + Configure) — configuration only; actions
   live on Tools. Per-service configure pages stay at `/integrations/steam` etc. and light

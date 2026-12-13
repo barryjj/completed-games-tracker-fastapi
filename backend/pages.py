@@ -8,7 +8,6 @@ account/settings routes live in `pages_account`; library routes live in
 per-entry logo-position routes.
 """
 
-import asyncio
 import datetime
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -17,7 +16,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, contains_eager
 
 from . import achievements as _achievements
-from . import artcache, models, users
+from . import models, users
 from . import psn as _psn
 from .models import get_db
 from .pages_common import (
@@ -364,38 +363,6 @@ def tools_page(
             **_base_ctx(db, current_user, request),
         },
     )
-
-
-@router.get("/tools/artwork-cache")
-async def artwork_cache_card(request: Request, current_user: models.User = Depends(get_web_user)):
-    """The Artwork cache card's numbers (#142). Loaded after the page: they
-    come from one pass over ~50k files, which shouldn't hold up Tools."""
-    stats = await asyncio.to_thread(artcache.stats)
-    stats["size"] = artcache.human_size(stats["bytes"])
-    return templates.TemplateResponse(request=request, name="partials/_art_cache_stats.html", context={"s": stats})
-
-
-def _art_cache_toast(request: Request, body: str) -> Response:
-    """A toast, plus the event that makes the card re-read its numbers."""
-    resp = templates.TemplateResponse(request=request, name="partials/_toast.html", context={"kind": "success", "body": body})
-    resp.headers["HX-Trigger"] = "cgt-artcache-changed"
-    return resp
-
-
-@router.post("/tools/artwork-cache/clear")
-async def artwork_cache_clear(request: Request, current_user: models.User = Depends(get_web_user)):
-    removed = await asyncio.to_thread(artcache.clear)
-    files = f"{removed:,} file" + ("" if removed == 1 else "s")
-    return _art_cache_toast(request, f"Artwork cache cleared ({files}). Art reloads from the web as you browse.")
-
-
-@router.post("/tools/artwork-cache/retry-failed")
-async def artwork_cache_retry_failed(request: Request, current_user: models.User = Depends(get_web_user)):
-    cleared = await asyncio.to_thread(artcache.retry_failed)
-    if not cleared:
-        return _art_cache_toast(request, "No failed images to retry.")
-    images = f"{cleared:,} failed image" + ("" if cleared == 1 else "s")
-    return _art_cache_toast(request, f"{images} will be tried again as pages show them.")
 
 
 # Preset anchors for the detail-pane hero logo. Empty/absent = default
