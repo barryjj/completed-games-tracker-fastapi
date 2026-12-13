@@ -195,3 +195,10 @@ def test_one_off_script_collects_each_shown_url_once_covers_first(tmp_path):
         sys.path.pop(0)
     assert cache_artwork.collect(str(db), None) == ["https://x/cover.jpg", "https://x/both.png", "https://x/logo.png"]
     assert cache_artwork.collect(str(db), {"logo"}) == ["https://x/logo.png"]
+    # Each site is its own queue, in order, so a slow one can't hold up the rest.
+    groups = cache_artwork.by_host(["https://a/1", "https://b/1", "https://a/2", "https://b/2", "https://c/1"])
+    assert {h: list(q) for h, q in groups.items()} == {
+        "a": ["https://a/1", "https://a/2"],
+        "b": ["https://b/1", "https://b/2"],
+        "c": ["https://c/1"],
+    }

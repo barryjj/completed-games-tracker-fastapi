@@ -10,7 +10,8 @@ so are URLs that answered 404/403 or weren't images (pass --retry-failed to
 try those again). The app can stay running; it notices new files within a
 few seconds.
 
-Covers first, then heroes, then logos. Two downloads per site at a time.
+Each site downloads in parallel with the others, two at a time per site;
+within a site, covers first, then heroes, then logos.
 
     .venv/bin/python scripts/cache_artwork.py --dry-run     # counts only
     .venv/bin/python scripts/cache_artwork.py               # everything
@@ -19,12 +20,12 @@ Covers first, then heroes, then logos. Two downloads per site at a time.
 
 import argparse
 import os
+import queue
 import sqlite3
 import sys
 import threading
 import time
-from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import defaultdict, deque
 from urllib.parse import urlsplit
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
@@ -64,6 +65,14 @@ def collect(db_path: str, types: set[str] | None) -> list[str]:
     return sorted(best, key=lambda u: best[u])
 
 
+def by_host(urls: list[str]) -> dict[str, deque]:
+    """The URLs split by site, each site's in their original order."""
+    groups: dict[str, deque] = defaultdict(deque)
+    for url in urls:
+        groups[urlsplit(url).netloc].append(url)
+    return dict(groups)
+
+
 def human(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -100,26 +109,33 @@ def main() -> int:
     if args.dry_run or not todo:
         return 0
 
-    host_gates: dict[str, threading.Semaphore] = defaultdict(lambda: threading.Semaphore(PER_HOST))
-    gates_lock = threading.Lock()
     tally = defaultdict(int)
     sizes = {"original": 0, "stored": 0}
     start = time.monotonic()
     client = artcache.new_client()
+    results: queue.Queue[dict] = queue.Queue()
+    stop = threading.Event()
 
-    def fetch(url: str) -> dict:
-        host = urlsplit(url).netloc
-        with gates_lock:
-            gate = host_gates[host]
-        with gate:
-            return artcache.download(url, client)
+    def worker(pending: deque) -> None:
+        while not stop.is_set():
+            try:
+                url = pending.popleft()
+            except IndexError:
+                return
+            try:
+                results.put(artcache.download(url, client))
+            except Exception as e:  # never leave the counter waiting
+                results.put({"status": "retry", "original": 0, "stored": 0, "reason": repr(e)})
 
-    workers = PER_HOST * max(1, len({urlsplit(u).netloc for u in todo[:500]}))
-    pool = ThreadPoolExecutor(max_workers=min(workers, 8))
+    # Each site gets its own queue and its own PER_HOST downloaders. A shared
+    # pool sized from the first URLs ran the whole job 2 at a time: the list
+    # opens with thousands of SGDB covers, and Steam's 32k waited behind them.
+    threads = [threading.Thread(target=worker, args=(pending,), daemon=True) for pending in by_host(todo).values() for _ in range(PER_HOST)]
+    for t in threads:
+        t.start()
     try:
-        futures = {pool.submit(fetch, u): u for u in todo}
-        for i, fut in enumerate(as_completed(futures), 1):
-            res = fut.result()
+        for i in range(1, len(todo) + 1):
+            res = results.get()
             tally[res["status"]] += 1
             sizes["original"] += res["original"]
             sizes["stored"] += res["stored"]
@@ -133,11 +149,12 @@ def main() -> int:
                     flush=True,
                 )
     except KeyboardInterrupt:
-        print("\nstopping -- run again to carry on where this left off")
-        pool.shutdown(wait=False, cancel_futures=True)
+        print("\nstopping after the downloads in flight -- run again to carry on where this left off")
         return 130
     finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+        stop.set()
+        for t in threads:
+            t.join(timeout=40)
         client.close()
     if tally["retry"]:
         print(f"{tally['retry']} hit a network error or a busy server; run again later to retry them")
