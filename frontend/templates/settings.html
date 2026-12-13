@@ -309,36 +309,47 @@
         </div>
       </div>
 
-      {# Saves on change. The what-to-save choice is greyed out while the
-         cache is off: a disabled fieldset doesn't post, and the server reads
-         a missing "enabled" as off either way. #}
-      <form hx-post="/settings/artwork-cache" hx-trigger="change" hx-swap="none" class="mb-3">
-        <div class="form-check form-switch mb-2">
-          <input class="form-check-input" type="checkbox" role="switch" name="enabled" value="on"
-                 id="art-cache-enabled" {% if art_cache_mode != "off" %}checked{% endif %}
-                 onchange="document.getElementById('art-cache-scope').disabled = !this.checked">
-          <label class="form-check-label" for="art-cache-enabled">
-            <span class="fw-semibold small">Save artwork on this computer</span>
-            <span class="d-block small text-secondary">Off: art loads from the web every time. Files already saved stay until cleared.</span>
-          </label>
-        </div>
-        <fieldset id="art-cache-scope" class="ms-4" {% if art_cache_mode == "off" %}disabled{% endif %}>
-          <div class="btn-group btn-group-sm mb-1" role="group" aria-label="What to save">
-            <input type="radio" class="btn-check" name="scope" value="all" id="art-cache-scope-all" autocomplete="off"
-                   {% if art_cache_mode != "large" %}checked{% endif %}>
-            <label class="btn btn-surface" for="art-cache-scope-all">Everything</label>
-            <input type="radio" class="btn-check" name="scope" value="large" id="art-cache-scope-large" autocomplete="off"
-                   {% if art_cache_mode == "large" %}checked{% endif %}>
-            <label class="btn btn-surface" for="art-cache-scope-large">Large files only</label>
+      {# Three rows in the Integrations row style: label and one status line on
+         the left, the control on the right. The two settings rows are one form
+         that saves on change; "What to save" greys out while the cache is off
+         (a disabled fieldset doesn't post, and a missing "enabled" means off). #}
+      {% set _art_hints = {
+           "all": "Every image a page shows.",
+           "large": "Animated art and images over " ~ art_cache_large_kb ~ " KB; small ones load from the web.",
+         } %}
+      <form hx-post="/settings/artwork-cache" hx-trigger="change" hx-swap="none">
+        <div class="cgt-service-row">
+          <div class="cgt-service-row__body">
+            <label class="fw-semibold small d-block mb-0" for="art-cache-enabled">Save artwork on this computer</label>
+            <div class="small text-secondary">Off: art loads from the web every time. Saved files stay until cleared.</div>
           </div>
-          <div class="small text-secondary">
-            Large files only: animated art and images over {{ art_cache_large_kb }} KB, the ones that
-            stutter while they load. Small images load from the web.
+          <div class="form-check form-switch m-0">
+            <input class="form-check-input" type="checkbox" role="switch" name="enabled" value="on"
+                   id="art-cache-enabled" {% if art_cache_mode != "off" %}checked{% endif %}
+                   onchange="document.getElementById('art-cache-scope').disabled = !this.checked">
+          </div>
+        </div>
+        <fieldset id="art-cache-scope" class="cgt-service-row" {% if art_cache_mode == "off" %}disabled{% endif %}>
+          <div class="cgt-service-row__body">
+            <div class="fw-semibold small">What to save</div>
+            <div class="small text-secondary" id="art-cache-scope-hint">{{ _art_hints["large" if art_cache_mode == "large" else "all"] }}</div>
+          </div>
+          <div class="btn-group btn-group-sm" role="group" aria-label="What to save">
+            {% for value, label in [("all", "Everything"), ("large", "Large files only")] %}
+            <input type="radio" class="btn-check" name="scope" value="{{ value }}" id="art-cache-scope-{{ value }}" autocomplete="off"
+                   data-hint="{{ _art_hints[value] }}"
+                   onchange="document.getElementById('art-cache-scope-hint').textContent = this.dataset.hint"
+                   {% if (art_cache_mode == "large") == (value == "large") %}checked{% endif %}>
+            <label class="btn btn-surface" for="art-cache-scope-{{ value }}">{{ label }}</label>
+            {% endfor %}
           </div>
         </fieldset>
       </form>
-
-      <div class="d-flex gap-2">
+      <div class="cgt-service-row mt-2">
+        <div class="cgt-service-row__body">
+          <div class="fw-semibold small">Storage</div>
+          <div class="small text-secondary">Retry fetches images that failed. Clear deletes everything saved.</div>
+        </div>
         <button type="button" class="btn btn-surface btn-sm" hx-post="/settings/artwork-cache/retry-failed"
                 hx-swap="none" hx-disabled-elt="this">Retry failed</button>
         <button type="button" class="btn btn-surface btn-sm" hx-post="/settings/artwork-cache/clear"

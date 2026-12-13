@@ -301,7 +301,9 @@ def test_settings_artwork_section_holds_the_whole_cache(client, cache_dir):
     assert 'data-section="artwork"' in page and 'id="section-artwork"' in page
     # Default: on, Everything; the choice is live (not greyed out).
     assert re.search(r'id="art-cache-enabled"\s+checked', page)
-    assert re.search(r'value="all" id="art-cache-scope-all" autocomplete="off"\s+checked', page)
+    assert re.search(r'id="art-cache-scope-all"[^>]*\bchecked', page)
+    assert not re.search(r'id="art-cache-scope-large"[^>]*\bchecked', page)
+    assert "Every image a page shows." in page
     assert not re.search(r'id="art-cache-scope"[^>]*disabled', page)
     assert 'hx-get="/settings/artwork-cache/stats"' in page
     assert "artwork-cache" not in client.get("/tools").text
