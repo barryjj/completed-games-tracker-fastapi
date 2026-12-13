@@ -8,9 +8,18 @@ from sqlalchemy.pool import StaticPool
 
 os.environ["TESTING"] = "1"
 
-from backend import models, titles
+import tempfile
+
+from backend import artcache, models, titles
 from backend.main import app
 from backend.models import get_db
+
+# ── The artwork cache (#142) ─────────────────────────────────────────────────
+# Pointed at an empty folder, so files cached on this machine can't turn a
+# test's remote URL into /artwork/…, and with its background downloader off:
+# every page render would otherwise queue real fetches.
+artcache.CACHE_DIR = tempfile.mkdtemp(prefix="cgt-artcache-")
+artcache.AUTO_DOWNLOAD = False
 
 # ── The suite must not touch the network (#201) ─────────────────────────────
 #

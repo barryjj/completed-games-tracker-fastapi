@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 from alembic.config import Config
 from fastapi import Depends, FastAPI, HTTPException
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -15,7 +15,7 @@ from starlette.requests import Request
 
 from alembic import command
 
-from . import models, users, worker_state
+from . import artcache, models, users, worker_state
 from .models import SessionLocal, get_db
 
 _worker_logger = logging.getLogger("steam.enrichment")
@@ -156,6 +156,18 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/artwork/{name}")
+def artwork_file(name: str):
+    """A cached artwork file (#142). The name is a hash of the remote URL, and
+    replaced art gets a new URL and so a new name -- a file never changes
+    under its name, so browsers may keep it forever."""
+    found = artcache.path_for(name)
+    if found is None:
+        raise HTTPException(status_code=404)
+    path, media_type = found
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 # Redirect unauthenticated web visitors to login

@@ -19,7 +19,7 @@ from markupsafe import Markup, escape
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
 
-from . import achievements, importer, match_review, models, users
+from . import achievements, artcache, importer, match_review, models, users
 from .models import get_db
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,14 @@ def _grid_cover_url(entry, orientation: str) -> str | None:
     Vertical mode wants cover_v (library_600x900.jpg / portrait art).
     Horizontal mode wants cover_h (header.jpg / landscape header).
     IGDB/manual entries without a horizontal cover should use the SGDB picker
-    to find one; that UserArtwork is then found in step 1."""
+    to find one; that UserArtwork is then found in step 1.
+
+    The URL returned is the local cached copy once there is one (#142)."""
+    return artcache.serve(_grid_cover_source(entry, orientation))
+
+
+def _grid_cover_source(entry, orientation: str) -> str | None:
+    """The remote URL _grid_cover_url resolves, before the local cache."""
     wanted = "cover_v" if orientation == "grid_v" else "cover_h"
     # 1. Explicit user pick
     for ua in entry.user_artwork:
@@ -644,13 +651,16 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
     parent_release_id = parent_release.id if parent_release else None
     parent_edit_label = f"{parent_game.display_title} ({parent_release.platform})" if parent_game and parent_release else ""
 
+    # Each URL as the local cached copy once there is one (#142). Beyond here
+    # they're only shown or tested for truthiness, which the swap keeps.
+    serve = artcache.serve
     return {
-        "header_url": header_url,
-        "fallback_header_url": fallback_header_url,
-        "hero_url": hero_url,
-        "fallback_hero_url": fallback_hero_url,
-        "logo_url": logo_url,
-        "fallback_logo_url": fallback_logo_url,
+        "header_url": serve(header_url),
+        "fallback_header_url": serve(fallback_header_url),
+        "hero_url": serve(hero_url),
+        "fallback_hero_url": serve(fallback_hero_url),
+        "logo_url": serve(logo_url),
+        "fallback_logo_url": serve(fallback_logo_url),
         "parent_game": parent_game,
         "parent_entry_id": parent_entry_id,
         "parent_appid": parent_appid,
