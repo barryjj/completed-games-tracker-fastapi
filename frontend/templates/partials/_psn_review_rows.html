@@ -56,6 +56,10 @@
           {% if r.proposal_status == "pending" and r.proposed_title %}
           {% if r.igdb and (r.igdb.year or r.igdb.type) %} &middot; {% endif %}<span class="text-decoration-line-through">{{ r.name }}</span>
           {% endif %}
+          {% elif r.kind == "media_app" %}
+          {# Not a failed match: media apps are never looked up, and come here
+             so keeping Netflix in the library is your call, not the sync's. #}
+          <span class="cgt-psn-media-app" title="A streaming or media app, not a game: confirm to keep it in your library, dismiss to leave it out">Media app</span>
           {% else %}
           <span class="cgt-psn-unmatched">No IGDB match</span>
           {% endif %}

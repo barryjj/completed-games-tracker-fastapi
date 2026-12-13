@@ -1232,7 +1232,14 @@ def test_import_skips_non_game_in_snapshot(db_session, monkeypatch, tmp_path):
     db_session.add(user)
     db_session.commit()
     merged = [
-        {"titleId": "CUSA1_00", "name": "Real Game", "displayName": "Real Game", "platform": "PS4", "sources": ["purchased"]},
+        {
+            "titleId": "CUSA1_00",
+            "name": "Real Game",
+            "displayName": "Real Game",
+            "platform": "PS4",
+            "sources": ["purchased"],
+            "normalizedName": "tonyhawksproskater12",
+        },
         {
             "titleId": "CUSA30374_00",
             "name": "Diablo IV",
@@ -7635,3 +7642,61 @@ def test_resync_keeps_the_name_confirmed_in_review(client, db_session):
     assert rel.game.title == "Batman: The Telltale Series", "a sync must not put Sony's name back"
     assert entry.playtime_minutes == 300, "but it still refreshes the entry"
     assert rel.raw_data["displayName"] == "Batman", "and Sony's name stays on record"
+
+
+def test_review_row_labels_media_apps_and_shows_a_members_match(client, db_session):
+    """A group with one IGDB-matched record showed the other record's "No
+    IGDB match" (THPS 1 + 2: PS5 matched by id, PS4 not), and a media app
+    read as a failed match rather than what it is."""
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    user.psn_npsso, user.psn_online_id = "n" * 64, "dude"
+    db_session.commit()
+    name = "Tony Hawk's Pro Skater 1 + 2"
+    ps4 = {
+        "titleId": "CUSA17922_00",
+        "name": name,
+        "displayName": name,
+        "platform": "PS4",
+        "sources": ["purchased"],
+        "normalizedName": "tonyhawksproskater12",
+    }
+    ps5 = {
+        "titleId": "PPSA02176_00",
+        "name": name,
+        "displayName": name,
+        "platform": "PS5",
+        "sources": ["purchased"],
+        "normalizedName": "tonyhawksproskater12",
+    }
+    _seed_review(db_session, user, [ps4, ps5], kind="title_fix")
+    _seed_review(
+        db_session,
+        user,
+        [
+            {
+                "titleId": "PPSA01280_00",
+                "name": "Share Factory Studio",
+                "displayName": "Share Factory Studio",
+                "platform": "PS5",
+                "sources": ["purchased"],
+            }
+        ],
+        kind="media_app",
+    )
+    for c in db_session.query(models.PsnReviewCandidate).all():
+        c.proposal_status = "none"
+    five = db_session.query(models.PsnReviewCandidate).filter_by(external_id="PPSA02176_00").one()
+    five.proposal_status, five.proposed_igdb_id = "matched", 133887
+    db_session.commit()
+
+    rows = psn.import_review_rows(db_session, user.id)
+    thps = [r for r in rows if r["name"] == name]
+    assert thps and all(r["proposed_igdb_id"] == 133887 for r in thps), [(r["key"], r.get("proposed_igdb_id")) for r in thps]
+
+    r = client.get("/tools/psn-review", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert "Media app" in r.text
+    share = r.text[r.text.index("Share Factory Studio") :][:1500]
+    assert "No IGDB match" not in share

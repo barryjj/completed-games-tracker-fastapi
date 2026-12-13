@@ -3716,6 +3716,10 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-psn-unmatched {
   color: var(--ctp-yellow);
 }
+/* Media apps aren't a failed match, so not the warning colour. */
+.cgt-psn-media-app {
+  color: var(--ctp-subtext0);
+}
 /* A grouped row's line for a platform with no trophy set: same shape, the
    glyph dimmed further, no hover. */
 .cgt-trophy-stat--bare > svg {

@@ -2941,6 +2941,15 @@ def _fold_group_rows(g: dict, member_rows: list[dict], by_key: dict) -> dict:
     if named is not None:
         for k in ("name", "proposed_title", "proposed_igdb_id", "proposal_status", "igdb"):
             row[k] = named[k]
+    elif not row.get("proposed_igdb_id"):
+        # A member IGDB identified without a rename ("matched": its name is
+        # already right) still identifies the group. Without this the row
+        # showed the primary's "No IGDB match" -- THPS 1 + 2's PS5 record had
+        # matched while its PS4 one hadn't -- though confirming attaches the id.
+        matched = next((r for r in member_rows if r["proposal_status"] == "matched" and r["proposed_igdb_id"]), None)
+        if matched is not None:
+            for k in ("proposed_igdb_id", "proposal_status", "igdb"):
+                row[k] = matched[k]
     # The row's own IGDB facts come from whichever member has any, so a group
     # whose primary was never matched still shows the year and the link.
     if not row.get("igdb"):
