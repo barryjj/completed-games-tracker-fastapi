@@ -144,7 +144,7 @@ def test_artwork_route_serves_forever_cacheable_files_and_nothing_else(client, c
     assert r.status_code == 200
     assert r.headers["content-type"] == "image/webp"
     assert "immutable" in r.headers["cache-control"] and "max-age=31536000" in r.headers["cache-control"]
-    for bad in ("..%2Fapp.db", "abc.webp", name.replace(".webp", ".exe"), "0" * 32 + ".png"):
+    for bad in ("..%2Fapp.db", "abc.webp", name.replace(".webp", ".exe"), "0" * 32 + ".png", name.replace(".webp", ".png")):
         assert client.get(f"/artwork/{bad}").status_code == 404, bad
 
 

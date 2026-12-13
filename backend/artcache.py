@@ -162,14 +162,23 @@ def serve(url: str | None) -> str | None:
 
 
 def path_for(name: str) -> tuple[str, str] | None:
-    """(path, media type) for a served name, or None. Only names this module
-    writes are accepted, so a request can't reach outside the folder."""
+    """(path, media type) for a served name, or None.
+
+    The path is built from the cache's own listing, never from the request:
+    the name only selects an entry, and must be exactly that entry's name.
+    So a request can reach nothing but files this module wrote -- and pages
+    are only ever handed names from the same listing.
+    """
     if not _NAME_RE.match(name):
         return None
-    path = os.path.join(CACHE_DIR, name)
+    _refresh()
+    stored = _index.get(name.partition(".")[0])
+    if stored is None or stored != name:
+        return None
+    path = os.path.join(CACHE_DIR, stored)
     if not os.path.isfile(path):
         return None
-    return path, _MEDIA_TYPES[name.rsplit(".", 1)[1]]
+    return path, _MEDIA_TYPES[stored.rsplit(".", 1)[1]]
 
 
 def shrink(data: bytes) -> tuple[bytes, str]:
