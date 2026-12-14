@@ -326,6 +326,8 @@ def test_settings_artwork_section_holds_the_whole_cache(client, cache_dir):
     artcache.download(COVER, _client({COVER: (200, _png(size=(900, 1350)))}))
     numbers = client.get("/settings/artwork-cache/stats").text
     assert "On disk" in numbers and "Images" in numbers
+    # Retry sits beside the Failed count, and only when there's something to retry.
+    assert "retry-failed" not in numbers and "retry-failed" not in page
 
     r = client.post("/settings/artwork-cache/clear")
     assert r.status_code == 200 and r.headers["HX-Trigger"] == "cgt-artcache-changed"
@@ -333,6 +335,9 @@ def test_settings_artwork_section_holds_the_whole_cache(client, cache_dir):
     r = client.post("/settings/artwork-cache/retry-failed")
     assert r.status_code == 200 and r.headers["HX-Trigger"] == "cgt-artcache-changed"
     assert "No failed images" in r.text
+    gone = "https://cdn2.steamgriddb.com/grid/gone.png"
+    artcache.download(gone, _client({gone: (404, b"")}))
+    assert "retry-failed" in client.get("/settings/artwork-cache/stats").text
 
 
 def test_real_images_pillow_refuses_are_kept_as_they_came(cache_dir, monkeypatch):

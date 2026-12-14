@@ -1,5 +1,5 @@
 {# Settings -> Artwork cache numbers (#142). s = artcache.stats() plus "size". #}
-<div class="cgt-tool-stats">
+<div class="cgt-tool-stats flex-grow-1">
   <div class="cgt-tool-stat {{ 'cgt-tool-stat--lavender' if s.files else 'cgt-tool-stat--muted' }}">
     <div class="cgt-tool-stat__value">{{ s.size }}</div>
     <div class="cgt-tool-stat__label">On disk</div>
@@ -13,3 +13,7 @@
     <div class="cgt-tool-stat__label">Failed</div>
   </div>
 </div>
+{% if s.failed %}
+<button type="button" class="btn btn-surface btn-sm text-nowrap align-self-center" hx-post="/settings/artwork-cache/retry-failed"
+        hx-swap="none" hx-disabled-elt="this">Retry failed</button>
+{% endif %}

@@ -91,7 +91,10 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   as a `.cgt-service-row` itself (bare text flush with a rounded box edge reads as
   misaligned), then three more rows (label + one status line left, control right): the
   on/off switch, What to save (Everything | Large files only, greyed out while off;
-  both save on change), and Storage (Retry failed / Clear cache).
+  both save on change), and Storage (Clear cache, as `.btn-ghost-danger` so it can't be read as a second
+  toggle). Retry failed sits in the stats box beside the Failed count and only
+  appears when that count is above zero. Controls in these rows never wrap
+  (`text-nowrap flex-shrink-0`); the description wraps instead.
 - **Tools vs Settings:** Tools is for things you *do to the library*: sync it, review
   matches, look up missing artwork. Upkeep on a setting (clearing a cache, retrying its
   failures) stays with that setting, even though it's a button. Nobody needs to see it

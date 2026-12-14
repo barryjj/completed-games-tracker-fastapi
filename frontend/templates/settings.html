@@ -298,7 +298,8 @@
       </p>
 
       {# Numbers load after the page (one pass over ~50k files) and re-load
-         when Clear or Retry fires cgt-artcache-changed. #}
+         when Clear or Retry fires cgt-artcache-changed. Retry failed lives in the
+         numbers row, beside the count it fixes, and only shows when it's > 0. #}
       <div id="art-cache-stats" class="cgt-service-row mb-2" hx-get="/settings/artwork-cache/stats"
            hx-trigger="load, cgt-artcache-changed from:body" hx-swap="innerHTML">
         <div class="cgt-tool-stats">
@@ -315,7 +316,7 @@
          (a disabled fieldset doesn't post, and a missing "enabled" means off). #}
       {% set _art_hints = {
            "all": "Every image a page shows.",
-           "large": "Animated art and images over " ~ art_cache_large_kb ~ " KB; small ones load from the web.",
+           "large": "Animated art and images over " ~ art_cache_large_kb ~ " KB.",
          } %}
       <form hx-post="/settings/artwork-cache" hx-trigger="change" hx-swap="none">
         <div class="cgt-service-row">
@@ -334,7 +335,7 @@
             <div class="fw-semibold small">What to save</div>
             <div class="small text-secondary" id="art-cache-scope-hint">{{ _art_hints["large" if art_cache_mode == "large" else "all"] }}</div>
           </div>
-          <div class="btn-group btn-group-sm" role="group" aria-label="What to save">
+          <div class="btn-group btn-group-sm flex-shrink-0 text-nowrap" role="group" aria-label="What to save">
             {% for value, label in [("all", "Everything"), ("large", "Large files only")] %}
             <input type="radio" class="btn-check" name="scope" value="{{ value }}" id="art-cache-scope-{{ value }}" autocomplete="off"
                    data-hint="{{ _art_hints[value] }}"
@@ -348,15 +349,11 @@
       <div class="cgt-service-row mt-2">
         <div class="cgt-service-row__body">
           <div class="fw-semibold small">Storage</div>
-          <div class="small text-secondary">Retry fetches images that failed. Clear deletes everything saved.</div>
+          <div class="small text-secondary">Clear deletes everything saved; images are saved again as pages show them.</div>
         </div>
-        <div class="d-flex gap-2 flex-shrink-0">
-          <button type="button" class="btn btn-surface btn-sm text-nowrap" hx-post="/settings/artwork-cache/retry-failed"
-                  hx-swap="none" hx-disabled-elt="this">Retry failed</button>
-          <button type="button" class="btn btn-surface btn-sm text-nowrap" hx-post="/settings/artwork-cache/clear"
-                  hx-swap="none" hx-disabled-elt="this"
-                  hx-confirm="Delete every saved image? Art loads from the web again, and is saved again as pages show it.">Clear cache</button>
-        </div>
+        <button type="button" class="btn btn-ghost-danger btn-sm text-nowrap flex-shrink-0" hx-post="/settings/artwork-cache/clear"
+                hx-swap="none" hx-disabled-elt="this"
+                hx-confirm="Delete every saved image? Art loads from the web again, and is saved again as pages show it.">Clear cache</button>
       </div>
     </div>
 
