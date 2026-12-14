@@ -193,8 +193,16 @@ def search_games_on_platforms(
     query: str,
     platform_ids: list[int],
     limit: int = 5,
+    exclude_types: tuple[int, ...] = (),
+    offset: int = 0,
 ) -> list[dict]:
     """Search IGDB restricted to specific platforms (#180).
+
+    exclude_types: game_type values left out by the query itself, so they
+    don't use up the window (#235). "Cities: Skylines" on PS4 returned ten
+    DLC and no game; with DLC/expansions/mods/seasons/updates excluded the
+    PS4 edition comes back. offset: for fetching the next page of the same
+    search.
 
     Apicalypse reads `where platforms=(9,46);` as "any of", which is the
     overlap semantics PSN trophy sets need — a set claiming PS3,PSVITA against
@@ -212,13 +220,16 @@ def search_games_on_platforms(
         return []
     token = get_token(client_id, client_secret)
     ids = ",".join(str(int(p)) for p in platform_ids)
+    where = f"platforms=({ids})"
+    if exclude_types:
+        where += f" & game_type != ({','.join(str(int(t)) for t in exclude_types)})"
     body = (
         f'search "{query}"; '
         f"fields id, name, slug, platforms, first_release_date, game_type, "
         f"version_parent.name, version_parent.slug, version_parent.first_release_date, "
         f"parent_game.name, parent_game.slug, parent_game.first_release_date, parent_game.game_type; "
-        f"where platforms=({ids}); "
-        f"limit {limit};"
+        f"where {where}; "
+        f"limit {limit};" + (f" offset {int(offset)};" if offset else "")
     )
     resp = httpx.post(
         f"{_IGDB_BASE}/games",
@@ -266,6 +277,20 @@ def search_games_on_platforms(
             }
         )
     return out
+
+
+def bundle_contents(client_id: str, client_secret: str, bundle_id: int, limit: int = 25) -> list[str]:
+    """Names of the games IGDB lists as part of a bundle (#235).
+
+    IGDB records the link on the GAME (its `bundles` field names the bundles
+    it's sold in), not on the bundle, so this asks for the games pointing at
+    it. Oldest first, which is usually the series order.
+    """
+    token = get_token(client_id, client_secret)
+    body = f"fields name, first_release_date; where bundles = ({int(bundle_id)}); sort first_release_date asc; limit {int(limit)};"
+    resp = httpx.post(f"{_IGDB_BASE}/games", headers=_igdb_headers(client_id, token), content=body, timeout=15)
+    resp.raise_for_status()
+    return [g["name"] for g in resp.json() if g.get("name")]
 
 
 def _igdb_image_url(raw_url: str, size: str) -> str:

@@ -5041,7 +5041,7 @@ def test_proposal_job_skips_rows_already_looked_up_or_decided(db_session):
     to revisit them was hand-written SQL against the candidates table."""
     user = _prop_user(db_session, "u-skip")
     _cand(db_session, user, "NPWR00002_00", "Decided", status="confirmed")
-    current = {"platform": "PS3", "proposalVersion": psn._PROPOSAL_VERSION}
+    current = {"platform": "PS3", "proposalVersion": psn._PROPOSAL_VERSION, "searchProfile": psn._SEARCH_PROFILE}
     proposed = _cand(db_session, user, "NPWR00003_00", "Proposed", proposal_status="pending")
     proposed.raw_data = dict(current)
     missed = _cand(db_session, user, "NPWR00004_00", "Missed", proposal_status="none")
@@ -7070,7 +7070,7 @@ def test_review_rows_carry_the_platinum_and_what_igdb_said(db_session):
     row = psn.import_review_rows(db_session, user.id)[0]
     assert row["platinum"]["name"] == "Trophy of Zeus"
     assert row["platinum"]["description"] == "Unlock all God of War® Trophies"
-    assert row["igdb"] == {"year": "2009", "type": "Remaster", "url": "https://www.igdb.com/games/god-of-war--2"}
+    assert row["igdb"] == {"year": "2009", "type": "Remaster", "url": "https://www.igdb.com/games/god-of-war--2", "contains": []}
 
 
 def test_a_row_without_a_platinum_or_a_match_says_nothing_rather_than_guessing(db_session):
@@ -7700,3 +7700,166 @@ def test_review_row_labels_media_apps_and_shows_a_members_match(client, db_sessi
     assert "Media app" in r.text
     share = r.text[r.text.index("Share Factory Studio") :][:1500]
     assert "No IGDB match" not in share
+
+
+# --- #235: the PSN search profile, bundle purchases, brand prefixes, and a
+# confirm that creates nothing -----------------------------------------------
+
+
+def _bundle_hit(name="Amnesia: Collection", igdb_id=555):
+    return {"id": igdb_id, "name": name, "platform_ids": [48], "game_type": 3, "slug": "amnesia-collection", "released": "2016-11-22"}
+
+
+def test_a_purchase_may_match_a_bundle_but_a_trophy_set_may_not():
+    """Sony saying you bought "Amnesia Collection" means the bundle IS the
+    match. A trophy set always belongs to one game, so it still refuses."""
+    search = lambda t, p: [_bundle_hit()]  # noqa: E731
+    got = psn.build_proposal("Amnesia Collection", ["PS4"], [48], search, allow_bundles=True)
+    assert got["proposed_igdb_id"] == 555 and got["exact"]
+    assert psn.build_proposal("Amnesia Collection", ["PS4"], [48], search) is None
+
+
+def test_a_full_page_with_nothing_usable_asks_for_the_next_one():
+    """Cities: Skylines on PS4: the window filled with things that aren't the
+    game, and the edition that is sat just past it."""
+    asked = []
+    noise = [{"id": i, "name": f"Unrelated Thing {i}", "platform_ids": [48], "game_type": 0} for i in range(10)]
+    edition = {"id": 9066, "name": "Cities: Skylines", "platform_ids": [48], "game_type": 0}
+
+    def search(term, ids, page=0):
+        asked.append((term, page))
+        return noise if page == 0 else [edition]
+
+    got = psn.build_proposal("Cities: Skylines", ["PS4"], [48], search, page_size=10)
+    assert got["proposed_igdb_id"] == 9066
+    assert ("Cities: Skylines", 1) in asked
+    # Without a page size (the default) nobody asks for a second page.
+    asked.clear()
+    assert psn.build_proposal("Cities: Skylines", ["PS4"], [48], search) is None
+    assert all(page == 0 for _t, page in asked)
+    # A page that held something usable is enough: no second page.
+    asked.clear()
+    psn.build_proposal("Cities: Skylines", ["PS4"], [48], lambda t, i, page=0: asked.append(page) or [edition], page_size=10)
+    assert 1 not in asked
+
+
+def test_a_leading_brand_is_dropped_only_when_it_is_the_one_difference():
+    """ "Disney Epic Mickey: Rebrushed" is "Epic Mickey: Rebrushed" on IGDB."""
+    rebrushed = {"id": 1, "name": "Epic Mickey: Rebrushed", "platform_ids": [48], "game_type": 8}
+
+    def search(term, ids):
+        return [rebrushed] if term == "Epic Mickey: Rebrushed" else []
+
+    got = psn.build_proposal("Disney Epic Mickey: Rebrushed", ["PS4"], [48], search)
+    assert got["proposed_title"] == "Epic Mickey: Rebrushed" and got["proposed_igdb_id"] == 1
+    # A different game under the remainder is not accepted.
+    other = {"id": 2, "name": "Epic Mickey 2: The Power of Two", "platform_ids": [48], "game_type": 0}
+    assert psn.build_proposal("Disney Epic Mickey: Rebrushed", ["PS4"], [48], lambda t, i: [other] if t.startswith("Epic") else []) is None
+    # No brand, no retry.
+    assert psn.build_proposal("Epic Mickey: Rebrushed", ["PS4"], [48], lambda t, i: []) is None
+    for name, rest in [
+        ("Marvel's Spider-Man", "Spider-Man"),
+        ("Tom Clancy's The Division", "The Division"),
+        ("Sid Meier's Civilization VI", "Civilization VI"),
+        ("Disney•Pixar Cars", "Cars"),
+    ]:
+        m = psn._BRAND_PREFIX_RE.match(name)
+        assert m and name[m.end() :] == rest, name
+    assert psn._BRAND_PREFIX_RE.match("Disneyland Adventures") is None
+
+
+def test_the_psn_search_leaves_out_dlc_types_and_can_page(monkeypatch):
+    from backend import igdb
+
+    sent = []
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return []
+
+    monkeypatch.setattr(igdb, "get_token", lambda *a: "t")
+    monkeypatch.setattr(igdb.httpx, "post", lambda url, **k: sent.append(k["content"]) or _Resp())
+    search = psn._igdb_search_adapter("cid", "sec")
+    search("Cities: Skylines", [48])
+    search("Cities: Skylines", [48], page=1)
+    assert "where platforms=(48) & game_type != (1,2,5,7,14);" in sent[0]
+    assert "limit 10;" in sent[0] and "offset" not in sent[0]
+    assert sent[1].endswith("limit 10; offset 10;")
+
+
+def test_unmatched_rows_are_looked_up_again_once_and_a_bundle_lists_its_games(db_session, monkeypatch):
+    user = _prop_user(db_session, "u-bundle")
+    db_session.add(models.Platform(name="PlayStation 4", display_name="PS4", igdb_id=48))
+    stamped = {"platform": "PS4", "proposalVersion": psn._PROPOSAL_VERSION}
+    purchase = _cand(db_session, user, "CUSA05882_00", "Amnesia Collection", proposal_status="none", platform="PS4")
+    purchase.raw_data = {**stamped, "storeTitle": "Amnesia: Collection"}
+    trophies = _cand(db_session, user, "NPWR99999_00", "Amnesia Collection", proposal_status="none", platform="PS4")
+    trophies.raw_data = dict(stamped)
+    db_session.commit()
+
+    monkeypatch.setattr(psn, "_PAGE_SLEEP_S", 0)
+    monkeypatch.setattr(psn, "_igdb_search_adapter", lambda *a: lambda t, p, page=0: [_bundle_hit()])
+    monkeypatch.setattr(psn, "_bundle_contents", lambda u, bid: ["Amnesia: The Dark Descent", "Amnesia: A Machine for Pigs"])
+    out = psn.fill_review_proposals(db_session, user, store_sleep=0)
+    assert out["checked"] == 2
+
+    db_session.refresh(purchase)
+    db_session.refresh(trophies)
+    assert purchase.proposed_igdb_id == 555
+    assert purchase.raw_data["igdbMeta"]["contains"] == ["Amnesia: The Dark Descent", "Amnesia: A Machine for Pigs"]
+    # The trophy set still refuses the bundle.
+    assert trophies.proposal_status == "none" and trophies.proposed_igdb_id is None
+    assert trophies.raw_data["searchProfile"] == psn._SEARCH_PROFILE
+    # Once: the next sync spends nothing on the row that still has no match.
+    assert psn.fill_review_proposals(db_session, user, store_sleep=0)["checked"] == 0
+    facts = psn._igdb_facts(purchase.raw_data)
+    assert facts["type"] == "Bundle" and facts["contains"][0] == "Amnesia: The Dark Descent"
+
+
+def test_confirming_a_bundle_match_creates_a_collection(db_session):
+    _seed_platforms(db_session)
+    user = _user(db_session, "bundle")
+    name = "Overcooked! All You Can Eat"
+    item = {"titleId": "PPSA01529_00", "name": name, "displayName": name, "platform": "PS5", "sources": ["purchased"]}
+    _seed_review(db_session, user, [item], kind="title_fix")
+    cand = db_session.query(models.PsnReviewCandidate).filter_by(external_id="PPSA01529_00").one()
+    cand.proposal_status, cand.proposed_igdb_id = "matched", 555
+    cand.raw_data = {**cand.raw_data, "igdbMeta": {"game_type": 3}}
+    db_session.commit()
+
+    assert psn.confirm_entry_decision(db_session, user, "PPSA01529_00", ["PS5"])["created"] == 1
+    game = db_session.query(models.Game).filter_by(igdb_id=555).one()
+    assert game.is_collection
+
+
+def test_a_confirm_that_creates_nothing_leaves_the_row_in_the_queue(client, db_session):
+    """Sam & Max: every episode set resolves to the season's IGDB id. Once one
+    has PS3, the next creates nothing -- and was marked confirmed anyway."""
+    from backend.test_pages import _signup_and_login
+
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    ps3 = models.resolve_platform_id(db_session, "PS3")
+    season = {"npCommunicationId": "NPWR01104_00", "name": "Season", "displayName": "Season", "platform": "PS3", "igdbId": 9534}
+    assert psn._import_one(db_session, user, season, ps3) == "added"
+    db_session.commit()
+    episode = {"npCommunicationId": "NPWR01220_00", "name": "Episode 2", "displayName": "Episode 2", "platform": "PS3"}
+    episode["sources"] = ["titles"]
+    _seed_review(db_session, user, [episode])
+    cand = db_session.query(models.PsnReviewCandidate).filter_by(external_id="NPWR01220_00").one()
+    cand.proposal_status, cand.proposed_igdb_id = "matched", 9534
+    db_session.commit()
+
+    with pytest.raises(psn.ConfirmCreatedNothing):
+        psn.confirm_entry_decision(db_session, user, "NPWR01220_00", ["PS3"])
+    db_session.refresh(cand)
+    assert cand.status == "pending"
+
+    r = client.post("/tools/psn-review/NPWR01220_00/confirm", data={"platforms": ["PS3"]})
+    assert r.status_code == 409 and "stays in the queue" in r.text
+    db_session.refresh(cand)
+    assert cand.status == "pending"

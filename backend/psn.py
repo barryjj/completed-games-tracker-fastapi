@@ -1411,12 +1411,16 @@ def _import_one(db: Session, user: models.User, item: dict, platform_id: int, re
             game = existing_game
             if not game.display_name_user_set and game.display_name is None and cleaned != title:
                 game.display_name = cleaned
+            if item.get("igdbBundle") and not game.is_dlc:
+                game.is_collection = True
         else:
             game = models.Game(
                 title=title,
                 display_name=cleaned if cleaned != title else None,
                 is_dlc=False,
-                is_collection=titles._infer_is_collection(title),
+                # IGDB calling the match a bundle settles it (#235); the name
+                # test is the fallback for everything IGDB didn't identify.
+                is_collection=bool(item.get("igdbBundle")) or titles._infer_is_collection(title),
                 # Present only when an IGDB proposal was accepted in review
                 # (#180). It is the payload that later unblocks metadata (#161)
                 # and the different-igdb_id match veto, which is inert today
@@ -1582,10 +1586,12 @@ def _upsert_review_candidate(db: Session, user: models.User, item: dict, kind: s
     #                    Losing it while keeping proposalVersion left rows
     #                    stamped current with nothing to show, and nothing
     #                    ever fetched it again.
+    #   searchProfile    the one-off re-check of "no match" rows (#235) ran.
+    #                    Losing it re-asks every unmatched row every sync.
     carried = {
         k: v
         for k, v in (row.raw_data or {}).items()
-        if k in ("storeTitle", "rejectedTitle", "proposalVersion", "matchedVia", "artForTitle", "artForYear", "igdbMeta")
+        if k in ("storeTitle", "rejectedTitle", "proposalVersion", "searchProfile", "matchedVia", "artForTitle", "artForYear", "igdbMeta")
     }
     row.raw_data = {**item, **carried, **({"aliasIds": sorted(alias_ids)} if alias_ids else {})}
     return row if row.status == "pending" else None
@@ -2607,6 +2613,8 @@ def _igdb_facts(item: dict) -> dict | None:
         "year": meta.get("year"),
         "type": _IGDB_TYPE_LABELS.get(meta.get("game_type")),
         "url": f"https://www.igdb.com/games/{meta['slug']}" if meta.get("slug") else None,
+        # A bundle's games, as IGDB lists them (#235).
+        "contains": meta.get("contains") or [],
     }
 
 
@@ -3177,6 +3185,11 @@ def reject_proposal(db: Session, user: models.User, key: str) -> dict:
     return {"name": cand.title}
 
 
+class ConfirmCreatedNothing(Exception):
+    """A confirm whose every ticked platform already holds this game (#235).
+    The row stays in the queue; the caller says why."""
+
+
 def confirm_entry_decision(
     db: Session,
     user: models.User,
@@ -3268,6 +3281,11 @@ def confirm_entry_decision(
             item["displayName"] = proposer.proposed_title
             item["name"] = proposer.proposed_title
             item["igdbId"] = proposer.proposed_igdb_id
+        # The id being attached is an IGDB bundle: the game is a collection
+        # (#235), whatever its name says. Only when that id actually travels.
+        source = proposer if accepted and (not typed or same_as_proposed) else (matched if not typed else None)
+        if item.get("igdbId") and source is not None and ((source.raw_data or {}).get("igdbMeta") or {}).get("game_type") == _IGDB_BUNDLE:
+            item["igdbBundle"] = True
         return item
 
     # Only platforms some record actually covers. A stale page can post
@@ -3280,6 +3298,11 @@ def confirm_entry_decision(
 
     created = 0
     owned: dict[str, list[str]] = {m.external_id: [] for m in members}
+    # Records whose platform was already taken by this game. Nothing was made
+    # for them, so they must not be marked done (#235): five Sam & Max episode
+    # sets all resolve to the season's IGDB id, the first confirm takes PS3,
+    # and the other four used to be marked confirmed while creating nothing.
+    blocked: set[str] = set()
     for platform in chosen:
         platform_id = models.resolve_platform_id(db, platform)
         if platform_id is None:
@@ -3287,20 +3310,29 @@ def confirm_entry_decision(
         owner = _platform_owner(members, platform) or cand
         named = _named(owner.raw_data or {})
         result = _import_one(db, user, named, platform_id)
+        if result == "conflict":
+            blocked.add(owner.external_id)
+            continue
         if result == "added":
             created += 1
-        if result != "conflict":
-            art_from = next((m for m in (owner, cand, *members) if m.thumbnail_url or m.hero_url or m.logo_url), None)
-            if art_from is not None:
-                _carry_review_art(db, user, art_from, named, platform_id)
+        art_from = next((m for m in (owner, cand, *members) if m.thumbnail_url or m.hero_url or m.logo_url), None)
+        if art_from is not None:
+            _carry_review_art(db, user, art_from, named, platform_id)
         owned.setdefault(owner.external_id, []).append(platform)
+
+    if blocked and not any(owned.values()):
+        db.rollback()
+        raise ConfirmCreatedNothing(cand.title)
 
     # Every member is decided by this one click. A record that created an entry
     # is confirmed with the platforms it created; one that owned nothing -- the
-    # second SKU of a set, say -- is consumed rather than left asking again.
+    # second SKU of a set, say -- is consumed rather than left asking again. A
+    # record that was blocked stays in the queue.
     now = datetime.datetime.now(datetime.UTC)
     for m in members:
         mine = owned.get(m.external_id, [])
+        if not mine and m.external_id in blocked:
+            continue
         m.status = "confirmed" if mine else "dismissed"
         m.chosen_platforms = mine
         m.reviewed_at = now
@@ -3600,6 +3632,25 @@ _IGDB_NOT_A_GAME_ON_ITS_OWN = {1, 2, 3, 5, 7, 13, 14}
 # "Gone Home: Console Edition" (port) and "Nioh 2: The Complete Edition"
 # (bundle) survive as proposed renames of the games they repackage.
 _IGDB_REPACKAGED = {0, 3, 11, 13}
+_IGDB_BUNDLE = 3
+
+# The PSN search profile (#235). Left out of the IGDB query itself: DLC,
+# expansion, mod, season, update -- never a match for anything Sony lists, and
+# for "Cities: Skylines" on PS4 all ten results were DLC, so the game's own
+# editions never made the window. Bundles and packs stay in: a purchase can BE
+# a bundle (Amnesia Collection).
+_PSN_EXCLUDED_TYPES = (1, 2, 5, 7, 14)
+_PSN_SEARCH_WINDOW = 10
+
+# A store name that leads with a brand the IGDB entry leaves off: "Disney Epic
+# Mickey: Rebrushed" is "Epic Mickey: Rebrushed" on IGDB. Tried only when the
+# full names find nothing, and accepted only when the brand is the sole
+# difference -- not a general drop-the-first-word retry. Add brands as they
+# turn up.
+_BRAND_PREFIX_RE = re.compile(
+    r"^\s*(?:disney\s*[•·/&]?\s*pixar|disney|marvel['’]?s|tom\s+clancy['’]?s|sid\s+meier['’]?s)\b[\s:\-–—]+(?=\S)",
+    re.IGNORECASE,
+)
 
 
 def _is_same_game(searched: str, found: str) -> bool:
@@ -3798,8 +3849,17 @@ def build_proposal(
     store_title: str = "",
     earned_before: str | None = None,
     also_known_as: str | None = None,
+    allow_bundles: bool = False,
+    page_size: int | None = None,
 ) -> dict | None:
     """Ask IGDB what this trophy set really is. Returns None when unsure.
+
+    allow_bundles: a PURCHASE may be a bundle (#235) -- Sony saying you bought
+    "Amnesia Collection" means the bundle is the right match. A trophy set
+    always belongs to one game, so trophy-set rows keep refusing bundles.
+
+    page_size: when a term's first page is full and holds nothing usable, ask
+    search_fn for the next page (search_fn(term, ids, page=1)) before moving on.
 
     search_fn(term, platform_ids) -> [{id, name, platform_ids}], so the network
     call is injectable and this stays testable.
@@ -3832,6 +3892,9 @@ def build_proposal(
         rel = hit.get("released")
         return bool(earned_before and rel and rel > earned_before)
 
+    def _refused(gtype) -> bool:
+        return gtype in _IGDB_NOT_A_GAME_ON_ITS_OWN and not (allow_bundles and gtype == _IGDB_BUNDLE)
+
     # We may hold TWO names for the same game and neither is reliably better.
     # Sony's feed name can be uselessly sparse ("Batman") where the store page
     # names it properly ("Batman: The Telltale Series"); the store SKU can be
@@ -3856,81 +3919,99 @@ def build_proposal(
         seen = {t.casefold() for t in terms}
         terms += [t for t in search_terms(also_known_as) if t.casefold() not in seen]
     for term in terms:
-        for hit in search_fn(term, igdb_ids) or []:
-            if _impossible(hit):
-                continue
-            hit = _collapse_edition(hit)
-            name = (hit.get("name") or "").strip()
-            hit_ids = [p for p in (hit.get("platform_ids") or []) if p in igdb_ids]
-            if not name or not hit_ids:
-                continue
-            # A collapsed hit matched the search under its ORIGINAL name, and
-            # the link to its parent is IGDB's own assertion rather than a
-            # fuzzy guess. So both names count as "what this hit is".
-            #
-            # Without this, an episode resolved to its series is then REJECTED
-            # for being shorter than the term that found it — the Telltale
-            # Batman episode resolves to "Batman: The Telltale Series", fails
-            # the similarity gate against the episode-length term, and the
-            # dart-throw match for the sparse name "Batman" wins instead.
-            matched_as = hit.get("collapsed_from") or name
-            theirs = titles.normalize_for_match(name)
-            theirs_variants = {theirs, titles.normalize_for_match(matched_as)}
-            # The name we already have is right — found anywhere in the results,
-            # not just in first place. NOT a dead end: the id is the whole
-            # point. Discarding it here threw away the match for ~279 rows whose
-            # only "problem" was already being correctly named, and reported
-            # them as "not identified" — the opposite of what happened.
-            spaceless_ours = {v.replace(" ", "") for v in ours_variants}
-            if (theirs_variants & ours_variants) or ({t.replace(" ", "") for t in theirs_variants} & spaceless_ours):
-                # COLLECT, don't return. Several hits can match exactly, and the
-                # first one back is not necessarily the right one: "Ghost of
-                # Tsushima" (main game) and "Ghost of Tsushima: Legends"
-                # (standalone expansion) are both exact matches for a name we
-                # hold, and returning whichever IGDB listed first is how the
-                # spin-off wins. A main game beats a derivative; ties keep the
-                # earlier hit, so behaviour is stable when nothing distinguishes
-                # them.
-                # The ranked path below rejects these; an exact match must not
-                # be exempt, or a bundle that happens to match the store name
-                # wins before the check is ever reached.
-                if hit.get("game_type") in _IGDB_NOT_A_GAME_ON_ITS_OWN:
+        page = 0
+        while True:
+            hits = (search_fn(term, igdb_ids) if page == 0 else search_fn(term, igdb_ids, page=page)) or []
+            usable = 0
+            for hit in hits:
+                if _impossible(hit):
                     continue
-                rank = 0 if hit.get("game_type") == _IGDB_MAIN_GAME else 1
-                if exact_best is None or rank < exact_best[0]:
-                    exact_best = (
-                        rank,
+                hit = _collapse_edition(hit)
+                name = (hit.get("name") or "").strip()
+                hit_ids = [p for p in (hit.get("platform_ids") or []) if p in igdb_ids]
+                if not name or not hit_ids:
+                    continue
+                # A collapsed hit matched the search under its ORIGINAL name, and
+                # the link to its parent is IGDB's own assertion rather than a
+                # fuzzy guess. So both names count as "what this hit is".
+                #
+                # Without this, an episode resolved to its series is then REJECTED
+                # for being shorter than the term that found it — the Telltale
+                # Batman episode resolves to "Batman: The Telltale Series", fails
+                # the similarity gate against the episode-length term, and the
+                # dart-throw match for the sparse name "Batman" wins instead.
+                matched_as = hit.get("collapsed_from") or name
+                theirs = titles.normalize_for_match(name)
+                theirs_variants = {theirs, titles.normalize_for_match(matched_as)}
+                # The name we already have is right — found anywhere in the results,
+                # not just in first place. NOT a dead end: the id is the whole
+                # point. Discarding it here threw away the match for ~279 rows whose
+                # only "problem" was already being correctly named, and reported
+                # them as "not identified" — the opposite of what happened.
+                spaceless_ours = {v.replace(" ", "") for v in ours_variants}
+                if (theirs_variants & ours_variants) or ({t.replace(" ", "") for t in theirs_variants} & spaceless_ours):
+                    # COLLECT, don't return. Several hits can match exactly, and the
+                    # first one back is not necessarily the right one: "Ghost of
+                    # Tsushima" (main game) and "Ghost of Tsushima: Legends"
+                    # (standalone expansion) are both exact matches for a name we
+                    # hold, and returning whichever IGDB listed first is how the
+                    # spin-off wins. A main game beats a derivative; ties keep the
+                    # earlier hit, so behaviour is stable when nothing distinguishes
+                    # them.
+                    # The ranked path below rejects these; an exact match must not
+                    # be exempt, or a bundle that happens to match the store name
+                    # wins before the check is ever reached. (A purchase may match
+                    # a bundle -- allow_bundles.)
+                    if _refused(hit.get("game_type")):
+                        continue
+                    usable += 1
+                    rank = 0 if hit.get("game_type") == _IGDB_MAIN_GAME else 1
+                    if exact_best is None or rank < exact_best[0]:
+                        exact_best = (
+                            rank,
+                            hit.get("id"),
+                            hit_ids,
+                            term,
+                            name,
+                            hit.get("collapsed_from"),
+                            hit.get("collapsed_from_id"),
+                            _hit_meta(hit),
+                        )
+                    continue
+                if not _is_same_game(term, matched_as):
+                    continue
+                gtype = hit.get("game_type")
+                # A DLC, bundle or pack is never a better name for a trophy set.
+                if _refused(gtype):
+                    continue
+                usable += 1
+                # Rank: a main game beats a remaster/port/expanded edition, and
+                # within the same kind the fewest added words wins. This is what
+                # picks "Guns of the Patriots" over the "Database" companion, and
+                # the original "Marvel vs. Capcom 3" over "Ultimate".
+                score = (0 if gtype == _IGDB_MAIN_GAME else 1, _added_words(titles.normalize_for_match(term), theirs))
+                if best is None or score < best[0]:
+                    best = (
+                        score,
+                        name,
                         hit.get("id"),
                         hit_ids,
                         term,
-                        name,
                         hit.get("collapsed_from"),
                         hit.get("collapsed_from_id"),
                         _hit_meta(hit),
                     )
-                continue
-            if not _is_same_game(term, matched_as):
-                continue
-            gtype = hit.get("game_type")
-            # A DLC, bundle or pack is never a better name for a trophy set.
-            if gtype in _IGDB_NOT_A_GAME_ON_ITS_OWN:
-                continue
-            # Rank: a main game beats a remaster/port/expanded edition, and
-            # within the same kind the fewest added words wins. This is what
-            # picks "Guns of the Patriots" over the "Database" companion, and
-            # the original "Marvel vs. Capcom 3" over "Ultimate".
-            score = (0 if gtype == _IGDB_MAIN_GAME else 1, _added_words(titles.normalize_for_match(term), theirs))
-            if best is None or score < best[0]:
-                best = (
-                    score,
-                    name,
-                    hit.get("id"),
-                    hit_ids,
-                    term,
-                    hit.get("collapsed_from"),
-                    hit.get("collapsed_from_id"),
-                    _hit_meta(hit),
-                )
+            # One more page when this one was full and none of it was usable: the
+            # right edition can sit just past the window (#235).
+            if usable or not page_size or len(hits) < page_size or page >= 1:
+                break
+            page += 1
+    # Nothing under any of our names: maybe the store name leads with a brand
+    # IGDB leaves off. Accepted only when the brand is the only difference.
+    if exact_best is None and best is None:
+        branded = _brand_stripped_match([title, store_title, also_known_as or ""], igdb_ids, search_fn, _impossible, _refused)
+        if branded is not None:
+            return branded
     # An exact match still beats any ranked near-miss — the name we hold is
     # already right and the id is the payload.
     if exact_best is not None:
@@ -3968,6 +4049,49 @@ def build_proposal(
     }
 
 
+def _brand_stripped_match(names: list[str], igdb_ids: list[int], search_fn, impossible, refused) -> dict | None:
+    """A match for a name once a leading brand is dropped (#235).
+
+    "Disney Epic Mickey: Rebrushed" finds nothing; IGDB knows it as "Epic
+    Mickey: Rebrushed". Each of our names that starts with a known brand is
+    searched without it, and a hit counts only when it IS that remainder
+    (punctuation, case and spacing aside) -- so the brand is the one
+    difference. The result is a rename to IGDB's name, for approval like any
+    other.
+    """
+    tried: set[str] = set()
+    for name in names:
+        m = _BRAND_PREFIX_RE.match(name or "")
+        if not m:
+            continue
+        rest = name[m.end() :].strip()
+        want = titles.normalize_for_match(rest).replace(" ", "")
+        if not want or want in tried:
+            continue
+        tried.add(want)
+        for hit in search_fn(rest, igdb_ids) or []:
+            if impossible(hit):
+                continue
+            hit = _collapse_edition(hit)
+            found = (hit.get("name") or "").strip()
+            hit_ids = [p for p in (hit.get("platform_ids") or []) if p in igdb_ids]
+            if not found or not hit_ids or refused(hit.get("game_type")):
+                continue
+            as_found = {titles.normalize_for_match(n).replace(" ", "") for n in (found, hit.get("collapsed_from") or found)}
+            if want not in as_found:
+                continue
+            folded = hit.get("collapsed_from")
+            return {
+                "proposed_title": found,
+                "proposed_igdb_id": hit.get("id"),
+                "proposed_platforms": hit_ids,
+                "matched_term": rest,
+                "matched_via": {"name": folded, "igdb_id": hit.get("collapsed_from_id")} if folded else None,
+                "meta": _hit_meta(hit),
+            }
+    return None
+
+
 def _igdb_search_adapter(client_id: str, client_secret: str):
     """search_fn for build_proposal, bound to real IGDB credentials.
 
@@ -3978,7 +4102,7 @@ def _igdb_search_adapter(client_id: str, client_secret: str):
     """
     from . import igdb
 
-    def search(term: str, platform_ids: list[int]) -> list[dict]:
+    def search(term: str, platform_ids: list[int], page: int = 0) -> list[dict]:
         # Ten, not five. build_proposal scans every hit and picks the closest,
         # so a wider window costs nothing in precision -- but a narrow one
         # costs the answer outright: "God of War" on PS3 returns Ascension
@@ -3986,7 +4110,19 @@ def _igdb_search_adapter(client_id: str, client_secret: str):
         # was never seen. The trophy-date veto then cleared the top five and
         # correctly proposed nothing, which is worse than useless when the
         # answer is two rows further down (#212).
-        rows = igdb.search_games_on_platforms(client_id, client_secret, term, platform_ids, limit=10)
+        #
+        # The PSN search profile (#235): the types the matcher would throw away
+        # are left out of the query, so they can't fill the window -- and
+        # build_proposal asks for page 1 when page 0 held nothing it could use.
+        rows = igdb.search_games_on_platforms(
+            client_id,
+            client_secret,
+            term,
+            platform_ids,
+            limit=_PSN_SEARCH_WINDOW,
+            exclude_types=_PSN_EXCLUDED_TYPES,
+            offset=page * _PSN_SEARCH_WINDOW,
+        )
         return [
             {
                 "id": r["id"],
@@ -4178,6 +4314,12 @@ def _store_title_for(cand, sleep: float = 1.0) -> str:
 #    game, and IGDB's year/type/slug kept for the review card.
 _PROPOSAL_VERSION = 4
 
+# NOT a _PROPOSAL_VERSION bump, which would re-ask IGDB about every pending row:
+# the search profile, bundle purchases and the brand retry (#235) can only turn
+# a "no match" into a match, so only those rows are looked up again -- once,
+# stamped with this.
+_SEARCH_PROFILE = 1
+
 
 def fill_review_proposals(db: Session, user: models.User, progress_callback=None, store_sleep: float = 1.0) -> dict:
     """Ask IGDB what each suspect trophy-set name really is (#180), phase 1.
@@ -4234,6 +4376,9 @@ def fill_review_proposals(db: Session, user: models.User, progress_callback=None
         # rung for ("LittleBigPlanet2"), so the new term reaches it without
         # re-asking about the other thousand rows.
         or (r.proposal_status == "none" and _TRAILING_DIGIT_RE.search(r.title or ""))
+        # Or unidentified before the PSN search profile, bundle purchases and
+        # the brand retry (#235). Once: the stamp below records it.
+        or (r.proposal_status == "none" and (r.raw_data or {}).get("searchProfile") != _SEARCH_PROFILE)
         # Or a concept-id rename to a name that is not a fuller form of ours
         # -- the Lost Legacy shape -- from before the concept path had the
         # same-game gate.
@@ -4275,7 +4420,12 @@ def fill_review_proposals(db: Session, user: models.User, progress_callback=None
                     # matches Ascension as readily as the game itself; the
                     # platinum says which one it is.
                     also_known_as=platinum_name_for_set(db, _set_id(cand)),
+                    # A purchase may be a bundle; a trophy set never is (#235).
+                    allow_bundles=_set_id(cand) is None,
+                    page_size=_PSN_SEARCH_WINDOW,
                 )
+            if proposal and (proposal.get("meta") or {}).get("game_type") == _IGDB_BUNDLE:
+                proposal["meta"] = {**proposal["meta"], "contains": _bundle_contents(user, proposal["proposed_igdb_id"])}
         except Exception:
             _logger.exception("IGDB proposal lookup failed for %s", cand.external_id)
             out["errored"] += 1
@@ -4321,10 +4471,22 @@ def fill_review_proposals(db: Session, user: models.User, progress_callback=None
             cand.proposal_status = "none"
             out["no_match"] += 1
         # Stamp what produced this answer, so a later matcher knows to redo it.
-        cand.raw_data = {**(cand.raw_data or {}), "proposalVersion": _PROPOSAL_VERSION}
+        cand.raw_data = {**(cand.raw_data or {}), "proposalVersion": _PROPOSAL_VERSION, "searchProfile": _SEARCH_PROFILE}
         db.commit()
         time.sleep(_PAGE_SLEEP_S)
     return out
+
+
+def _bundle_contents(user: models.User, bundle_id) -> list[str]:
+    """What IGDB says a matched bundle contains, for the review card (#235).
+    Display only, so a failed lookup is an empty list, not a failed row."""
+    from . import igdb
+
+    try:
+        return igdb.bundle_contents(user.twitch_client_id, user.twitch_client_secret, int(bundle_id))
+    except Exception:
+        _logger.exception("IGDB bundle contents lookup failed for %s", bundle_id)
+        return []
 
 
 def _platform_in_igdb_set(db: Session, token: str, igdb_ids: list | None) -> bool:

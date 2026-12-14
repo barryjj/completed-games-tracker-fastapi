@@ -53,6 +53,8 @@
           {% if r.proposed_igdb_id %}
           {% if r.igdb and r.igdb.year %}{{ r.igdb.year }}{% endif %}
           {% if r.igdb and r.igdb.type %}{% if r.igdb.year %} &middot; {% endif %}{{ r.igdb.type }}{% endif %}
+          {# A bundle's games, as IGDB lists them (#235). #}
+          {% if r.igdb and r.igdb.contains %} &middot; <span class="cgt-psn-contains" title="{{ r.igdb.contains | join(', ') }}">Contains {{ r.igdb.contains | join(', ') }}</span>{% endif %}
           {% if r.proposal_status == "pending" and r.proposed_title %}
           {% if r.igdb and (r.igdb.year or r.igdb.type) %} &middot; {% endif %}<span class="text-decoration-line-through">{{ r.name }}</span>
           {% endif %}

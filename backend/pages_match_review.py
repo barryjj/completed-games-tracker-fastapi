@@ -327,7 +327,7 @@ async def psn_review_bulk_confirm(
     if not isinstance(parsed, dict) or not parsed:
         return Response("No rows selected.", status_code=422)
 
-    confirmed = created = 0
+    confirmed = created = blocked = 0
     for key, sel in parsed.items():
         # Tolerate the old list-only shape from a stale page.
         if isinstance(sel, list):
@@ -340,6 +340,9 @@ async def psn_review_bulk_confirm(
             continue
         try:
             result = psn.confirm_entry_decision(db, current_user, str(key), [str(p) for p in platforms])
+        except psn.ConfirmCreatedNothing:
+            blocked += 1  # already in the library on that platform; stays queued (#235)
+            continue
         except ValueError:
             continue  # already decided, or no longer in the queue
         confirmed += 1
@@ -350,13 +353,21 @@ async def psn_review_bulk_confirm(
 
     entries = f"{created} library entr{'ies' if created != 1 else 'y'}"
     body = f"Confirmed {confirmed} game{'s' if confirmed != 1 else ''} — added {entries}."
+    if blocked:
+        kept = f"{blocked} row{'s' if blocked != 1 else ''}"
+        body += f" {kept} stayed in the queue: already in your library on that platform."
+        if not confirmed:
+            body = f"Nothing was added. {kept} stayed in the queue: already in your library on that platform."
     return templates.TemplateResponse(
         request=request,
         name="partials/_toast.html",
         context={
             "kind": "success" if confirmed else "error",
-            "body": body if confirmed else "Nothing was confirmed — those rows are no longer pending.",
+            "body": body if confirmed or blocked else "Nothing was confirmed — those rows are no longer pending.",
         },
+        # The blocked rows left the screen on the click but are still pending:
+        # re-render the queue so they come back.
+        headers={"HX-Trigger-After-Settle": "cgt:psnSiblingsStale"} if blocked else None,
     )
 
 
@@ -643,6 +654,12 @@ async def psn_review_confirm(
 
     try:
         result = psn.confirm_entry_decision(db, current_user, key, [p.upper() for p in platforms], custom_title=custom_title)
+    except psn.ConfirmCreatedNothing:
+        # The row comes back and this sentence is the toast (#235).
+        return Response(
+            "Nothing was added: this game is already in your library on that platform, so the row stays in the queue.",
+            status_code=409,
+        )
     except ValueError:
         # Fixed text, not the exception's: a 404 here only ever means the row
         # isn't in the queue (stale page, already actioned), and echoing an
