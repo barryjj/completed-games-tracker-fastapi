@@ -87,8 +87,9 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   nav link. Anything the user *does* on a schedule belongs here.
 - **Settings** (`/settings`) — gear icon. Grouped left nav (`.cgt-settings-nav`, NOT tabs):
   *Account* (Profile / Security / Appearance) + *Configuration* (Platforms, Integrations,
-  Artwork). Artwork holds the whole local cache, self-contained: its stat row on top,
-  then three `.cgt-service-row`s (label + one status line left, control right): the
+  Artwork). Artwork holds the whole local cache, self-contained: its stat row on top, boxed
+  as a `.cgt-service-row` itself (bare text flush with a rounded box edge reads as
+  misaligned), then three more rows (label + one status line left, control right): the
   on/off switch, What to save (Everything | Large files only, greyed out while off;
   both save on change), and Storage (Retry failed / Clear cache).
 - **Tools vs Settings:** Tools is for things you *do to the library*: sync it, review

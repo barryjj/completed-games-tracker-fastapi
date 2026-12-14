@@ -299,7 +299,7 @@
 
       {# Numbers load after the page (one pass over ~50k files) and re-load
          when Clear or Retry fires cgt-artcache-changed. #}
-      <div id="art-cache-stats" class="mb-3" hx-get="/settings/artwork-cache/stats"
+      <div id="art-cache-stats" class="cgt-service-row mb-2" hx-get="/settings/artwork-cache/stats"
            hx-trigger="load, cgt-artcache-changed from:body" hx-swap="innerHTML">
         <div class="cgt-tool-stats">
           <div class="cgt-tool-stat cgt-tool-stat--muted">
@@ -350,11 +350,13 @@
           <div class="fw-semibold small">Storage</div>
           <div class="small text-secondary">Retry fetches images that failed. Clear deletes everything saved.</div>
         </div>
-        <button type="button" class="btn btn-surface btn-sm" hx-post="/settings/artwork-cache/retry-failed"
-                hx-swap="none" hx-disabled-elt="this">Retry failed</button>
-        <button type="button" class="btn btn-surface btn-sm" hx-post="/settings/artwork-cache/clear"
-                hx-swap="none" hx-disabled-elt="this"
-                hx-confirm="Delete every saved image? Art loads from the web again, and is saved again as pages show it.">Clear cache</button>
+        <div class="d-flex gap-2 flex-shrink-0">
+          <button type="button" class="btn btn-surface btn-sm text-nowrap" hx-post="/settings/artwork-cache/retry-failed"
+                  hx-swap="none" hx-disabled-elt="this">Retry failed</button>
+          <button type="button" class="btn btn-surface btn-sm text-nowrap" hx-post="/settings/artwork-cache/clear"
+                  hx-swap="none" hx-disabled-elt="this"
+                  hx-confirm="Delete every saved image? Art loads from the web again, and is saved again as pages show it.">Clear cache</button>
+        </div>
       </div>
     </div>
 
