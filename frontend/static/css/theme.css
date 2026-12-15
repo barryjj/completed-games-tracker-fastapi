@@ -3724,14 +3724,18 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   color: var(--ctp-subtext0);
 }
 /* A bundle's game count (#235): click to list its games under the line. The
-   dotted rule is the review title's "there's more here" underline. */
+   match page's twistie (.cgt-disclosure), in the line's own ink rather than
+   a link colour, turning down when open. */
 .cgt-psn-contains-toggle {
   cursor: pointer;
-  border-bottom: 1px dotted currentColor;
+  white-space: nowrap;
 }
 .cgt-psn-contains-toggle:hover,
 .cgt-psn-contains-toggle[aria-expanded="true"] {
   color: var(--ctp-text);
+}
+.cgt-psn-contains-toggle[aria-expanded="true"] .cgt-disclosure {
+  transform: rotate(90deg);
 }
 .cgt-psn-contains {
   margin: 0.3rem 0 0;

@@ -58,7 +58,7 @@
           {% if r.igdb and r.igdb.contains %}{% set _n = r.igdb.contains | length %} &middot; <span class="cgt-psn-contains-toggle" role="button" tabindex="0"
                 aria-expanded="false" aria-controls="psn-contains-{{ r.key }}"
                 onclick="var l = document.getElementById(this.getAttribute('aria-controls')); l.hidden = !l.hidden; this.setAttribute('aria-expanded', String(!l.hidden))"
-                onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">{{ _n }} game{{ 's' if _n != 1 }}</span>{% endif %}
+                onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">{{ _n }} game{{ 's' if _n != 1 }}<span class="cgt-disclosure" aria-hidden="true"></span></span>{% endif %}
           {% if r.proposal_status == "pending" and r.proposed_title %}
           {% if r.igdb and (r.igdb.year or r.igdb.type) %} &middot; {% endif %}<span class="text-decoration-line-through">{{ r.name }}</span>
           {% endif %}
