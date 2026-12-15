@@ -2995,14 +2995,17 @@ html[data-bs-theme="dark"] #match-tabs .badge {
   font-size: 0.7rem;
   color: var(--ctp-overlay1);
 }
-/* A second list in one card needs a heading that is not the card title: same
-   ink as the stat labels, so it reads as a divider rather than a sibling. */
-.cgt-home-subhead {
-  margin-top: 0.5rem;
-  font-size: 0.63rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--ctp-overlay1);
+/* Home's Achievements card: one block per platform -- its badge over its own
+   numbers -- with a rule between blocks. */
+.cgt-ach-platform {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+.cgt-ach-platform + .cgt-ach-platform {
+  border-top: 1px solid var(--ctp-surface0);
+  padding-top: 0.6rem;
 }
 
 /* Month bar strip (This-year Home widget): 12 columns, completions per
@@ -3718,6 +3721,22 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 }
 /* Media apps aren't a failed match, so not the warning colour. */
 .cgt-psn-media-app {
+  color: var(--ctp-subtext0);
+}
+/* A bundle's game count (#235): click to list its games under the line. The
+   dotted rule is the review title's "there's more here" underline. */
+.cgt-psn-contains-toggle {
+  cursor: pointer;
+  border-bottom: 1px dotted currentColor;
+}
+.cgt-psn-contains-toggle:hover,
+.cgt-psn-contains-toggle[aria-expanded="true"] {
+  color: var(--ctp-text);
+}
+.cgt-psn-contains {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.75rem;
   color: var(--ctp-subtext0);
 }
 /* A grouped row's line for a platform with no trophy set: same shape, the

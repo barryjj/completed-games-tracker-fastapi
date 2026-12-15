@@ -80,7 +80,11 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   12-month bar strip (`.cgt-month-bars`, single hue, tooltips carry exact counts), library
   platform breakdown (badge + count rows linking to the filtered library), recently
   completed list with cover thumbnails (rows deep-link to `/completions?detail=N`),
-  needs-attention counts. Widget pin/customize is restructure phase 3.
+  needs-attention counts. Achievements are two short cards stacked in one column:
+  numbers per platform (badge, then its own count / At 100% / Platinums for PlayStation,
+  never summed across platforms; other trophy tiers in the count's tooltip), and Recent
+  unlocks as a fill list like Recently completed. Widget pin/customize is restructure
+  phase 3.
 
 - **Tools** (`/tools`) — recurring operations as `.cgt-tool-card` cards: Steam sync, match
   review, spreadsheet import, artwork. The yellow pending-matches badge lives on the Tools

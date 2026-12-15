@@ -3091,13 +3091,14 @@ def _home_sets(db, user):
     db.commit()
 
 
-def test_home_achievements_widget_sums_both_sources_and_lists_recent_unlocks(client, db_session):
+def test_home_achievements_widget_counts_per_platform_and_lists_recent_unlocks(client, db_session):
     """The one place achievement data shows until the detail pane learns a
     set (#136). Totals read the account's per-set summaries, which a sync
     records for every set the source reports -- a game in review counts as
-    much as a confirmed one (#222). Recent unlocks are the account's rows,
-    newest first, linking to a game that shows the set, or naming the set
-    when no game does yet."""
+    much as a confirmed one (#222). Each platform counts on its own: Steam
+    achievements and PlayStation trophies are never summed. Recent unlocks
+    are their own card, the account's rows newest first, linking to a game
+    that shows the set, or naming the set when no game does yet."""
     import datetime
 
     _signup_and_login(client)
@@ -3107,20 +3108,21 @@ def test_home_achievements_widget_sums_both_sources_and_lists_recent_unlocks(cli
     body = client.get("/").text
     grid = body[body.index('id="home-widgets"') :]
     card = grid[grid.index("Achievements") :]
-    assert grid.count("cgt-tool-card--tall") == 3
+    # Two short cards in one column, not a third tall one.
+    assert grid.count("cgt-tool-card--tall") == 2
 
     stats = card[: card.index("Recent unlocks")]
-    # Earned: Steam 1 + PSN (2 + 2) = 5 of Steam 2 + PSN (3 + 2) = 7.
-    assert ">5<" in stats and "Earned" in stats
-    # Sets at 100%: Journey only (God of War is at 80%; Half-Life 2 is 1/2).
-    assert ">1<" in stats and "Sets at 100%" in stats and "cgt-tool-stat--green" in stats
-    assert "Platinums" in stats
-    assert "tag-platform-teal" in stats and "Steam" in stats and "1 <span" in stats and "/ 2<" in stats
-    assert "tag-platform-lavender" in stats and "PlayStation" in stats and "4 <span" in stats and "/ 5<" in stats
-    # Tier legend from the same summaries: platinum 1/1, gold 3/3, bronze 0/1; no silver anywhere.
-    assert "cgt-trophy-tier--platinum" in stats and "cgt-trophy-tier--gold" in stats and "cgt-trophy-tier--bronze" in stats
-    assert "cgt-trophy-tier--silver" not in stats
-    assert "Gold — 3 of 3" in stats and "Bronze — 0 of 1" in stats
+    split = stats.index("tag-platform-lavender")
+    steam, psn = stats[stats.index("tag-platform-teal") : split], stats[split:]
+    # Steam: 1 of Half-Life 2's 2 achievements; nothing at 100%; no platinums.
+    assert "Steam" in steam and ">1<" in steam and "Achievements" in steam and "cgt-tool-stat--teal" in steam
+    assert "At 100%" in steam and ">0<" in steam and "Platinums" not in steam
+    # PlayStation: God of War 2 + Journey 2 = 4 trophies; Journey at 100%; one platinum.
+    assert "PlayStation" in psn and ">4<" in psn and "Trophies" in psn and "cgt-tool-stat--lavender" in psn
+    assert "At 100%" in psn and "cgt-tool-stat--green" in psn and "Platinums" in psn
+    # The other tiers ride on the trophy count's tooltip; no silver anywhere.
+    assert 'title="Platinum 1 of 1 · Gold 3 of 3 · Bronze 0 of 1"' in psn
+    assert "Earned" not in stats and ">5<" not in stats, "no cross-platform sum"
 
     recent = card[card.index("Recent unlocks") :]
     order = [recent.index(n) for n in ("Father and Son", "Past Haunts", "Defiant", "Transcendence")]
@@ -3183,10 +3185,12 @@ def test_home_counts_a_pc_copys_trophies_once_and_beside_its_steam_achievements(
 
     stats = client.get("/").text.split('id="home-widgets"')[1]
     stats = stats[stats.index("Achievements") :]
-    # Steam 1/1 achievements and PlayStation 2/2 trophies, both from one game.
-    assert "tag-platform-teal" in stats and "1 <span" in stats and "/ 1<" in stats
-    assert "tag-platform-lavender" in stats and "2 <span" in stats and "/ 2<" in stats
-    assert ">3<" in stats and "Earned" in stats
+    # Steam 1 achievement and PlayStation 2 trophies, both from one game --
+    # each on its own platform, never summed.
+    split = stats.index("tag-platform-lavender")
+    assert "tag-platform-teal" in stats[:split] and ">1<" in stats[:split] and "Achievements" in stats[:split]
+    assert ">2<" in stats[split:] and "Trophies" in stats[split:]
+    assert ">3<" not in stats
 
     # Rebought on PS5: a second copy that shows the same set. Still one trophy
     # list on the account -- the figures do not move.
@@ -3194,8 +3198,8 @@ def test_home_counts_a_pc_copys_trophies_once_and_beside_its_steam_achievements(
     db_session.commit()
     again = client.get("/").text.split('id="home-widgets"')[1]
     again = again[again.index("Achievements") :]
-    assert "2 <span" in again and "/ 2<" in again, "one NPWR, counted once"
-    assert ">3<" in again
+    psn_block = again[again.index("tag-platform-lavender") :]
+    assert ">2<" in psn_block and ">4<" not in psn_block, "one NPWR, counted once"
 
 
 def test_home_achievements_widget_shows_a_psn_only_library_from_its_totals(client, db_session):
@@ -3219,8 +3223,8 @@ def test_home_achievements_widget_shows_a_psn_only_library_from_its_totals(clien
     grid = client.get("/").text.split('id="home-widgets"')[1]
     assert "Achievements" in grid
     stats = grid[grid.index("Achievements") :]
-    assert ">1<" in stats and "PlayStation" in stats and "1 <span" in stats and "/ 2<" in stats
-    assert "Steam" not in stats.split("Recent unlocks")[0].split("PlayStation")[0].split("Sets at 100%")[1]
+    assert ">1<" in stats and "PlayStation" in stats and "Trophies" in stats
+    assert "tag-platform-teal" not in stats, "no Steam block without Steam sets"
     assert "Recent unlocks" not in stats, "no rows, no unlock list"
 
 

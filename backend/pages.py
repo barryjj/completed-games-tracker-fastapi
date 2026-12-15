@@ -178,30 +178,43 @@ def _achievement_summary(db: Session, user_id: int) -> dict | None:
     )
     if not sets:
         return None
+    # Per platform, never summed across: a Steam achievement and a PlayStation
+    # trophy aren't the same unit, and one "33,563 earned" said nothing either
+    # number didn't. Each platform shows its own count, its sets at 100%, and
+    # (PlayStation) its platinums, with the other tiers in the tooltip.
     by_source: dict[str, dict] = {}
-    tiers = {t: {"earned": 0, "total": 0} for t in _TROPHY_TIERS}
     for row in sets:
-        side = by_source.setdefault(row.source, {"earned": 0, "total": 0})
+        side = by_source.setdefault(
+            row.source, {"earned": 0, "total": 0, "perfect": 0, "tiers": {t: {"earned": 0, "total": 0} for t in _TROPHY_TIERS}}
+        )
         side["earned"] += row.earned
         side["total"] += row.total
+        side["perfect"] += row.earned >= row.total
         for t, counts in (row.tiers or {}).items():
-            if t in tiers:
-                tiers[t]["earned"] += int(counts.get("earned") or 0)
-                tiers[t]["total"] += int(counts.get("total") or 0)
-    sources = [(label, by_source[key]) for key, label in _ACHIEVEMENT_SOURCES if key in by_source]
-    return {
-        "earned": sum(side["earned"] for _, side in sources),
-        "total": sum(side["total"] for _, side in sources),
-        "perfect": sum(1 for row in sets if row.earned >= row.total),
-        "tracked": len(sets),
-        "platinums": tiers["platinum"]["earned"],
-        "sources": [
-            {"label": label, "css": models._platform_heuristic_css(label), "earned": side["earned"], "total": side["total"]}
-            for label, side in sources
-        ],
-        "tiers": [{"tier": t, **tiers[t]} for t in _TROPHY_TIERS if tiers[t]["total"]],
-        "recent": _achievements.recent_unlocks(db, user_id),
-    }
+            if t in side["tiers"]:
+                side["tiers"][t]["earned"] += int(counts.get("earned") or 0)
+                side["tiers"][t]["total"] += int(counts.get("total") or 0)
+    sources = []
+    for key, label in _ACHIEVEMENT_SOURCES:
+        side = by_source.get(key)
+        if side is None:
+            continue
+        css = models._platform_heuristic_css(label)
+        tiers = [(t, side["tiers"][t]) for t in _TROPHY_TIERS if side["tiers"][t]["total"]]
+        sources.append(
+            {
+                "label": label,
+                "css": css,
+                # The platform badge's own hue, so the count reads as that platform's.
+                "accent": css.rsplit("-", 1)[-1],
+                "noun": "Trophies" if tiers else "Achievements",
+                "earned": side["earned"],
+                "perfect": side["perfect"],
+                "platinums": side["tiers"]["platinum"]["earned"] if tiers else None,
+                "tiers_title": " · ".join(f"{t.capitalize()} {c['earned']:,} of {c['total']:,}" for t, c in tiers),
+            }
+        )
+    return {"sources": sources, "recent": _achievements.recent_unlocks(db, user_id, limit=12)}
 
 
 # TODO(phase 3): user-configurable yearly goal — hardcoded until widget

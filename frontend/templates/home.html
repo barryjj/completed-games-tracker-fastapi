@@ -148,52 +148,43 @@
   </div>
 
   {# ── Achievements ───────────────────────────────────────────────────── #}
-  {# Absent, not zeros, until a sync has fetched something. The figures are
-     what the achievement passes have on file (#136); the per-set view is the
-     detail pane's, still to come, so this is the one place the data shows. #}
+  {# Absent, not zeros, until a sync has fetched something. Two short cards
+     stacked in one column, like This year over Needs attention: the numbers
+     per platform, then the unlock list in Recently completed's shape. They
+     were one tall card, and the list under the stats made it the busiest
+     thing on the page. #}
   {% if achievements %}
-  <div class="cgt-tool-card cgt-tool-card--tall">
+  <div class="cgt-tool-card">
     <div class="cgt-tool-card__title">Achievements</div>
-    <div class="cgt-tool-stats">
-      <div class="cgt-tool-stat cgt-tool-stat--lavender">
-        <div class="cgt-tool-stat__value">{{ "{:,}".format(achievements.earned) }}</div>
-        <div class="cgt-tool-stat__label">Earned</div>
+    {% for s in achievements.sources %}
+    <div class="cgt-ach-platform">
+      <span class="tag-badge {{ s.css }}">{{ s.label }}</span>
+      <div class="cgt-tool-stats">
+        <div class="cgt-tool-stat {{ ('cgt-tool-stat--' ~ s.accent) if s.earned else 'cgt-tool-stat--muted' }}"
+             {% if s.tiers_title %}title="{{ s.tiers_title }}"{% endif %}>
+          <div class="cgt-tool-stat__value">{{ "{:,}".format(s.earned) }}</div>
+          <div class="cgt-tool-stat__label">{{ s.noun }}</div>
+        </div>
+        <div class="cgt-tool-stat {{ 'cgt-tool-stat--green' if s.perfect else 'cgt-tool-stat--muted' }}">
+          <div class="cgt-tool-stat__value">{{ "{:,}".format(s.perfect) }}</div>
+          <div class="cgt-tool-stat__label">At 100%</div>
+        </div>
+        {% if s.platinums is not none %}
+        <div class="cgt-tool-stat {{ '' if s.platinums else 'cgt-tool-stat--muted' }}">
+          <div class="cgt-tool-stat__value">{{ "{:,}".format(s.platinums) }}</div>
+          <div class="cgt-tool-stat__label">Platinums</div>
+        </div>
+        {% endif %}
       </div>
-      <div class="cgt-tool-stat {{ 'cgt-tool-stat--green' if achievements.perfect else 'cgt-tool-stat--muted' }}">
-        <div class="cgt-tool-stat__value">{{ "{:,}".format(achievements.perfect) }}</div>
-        <div class="cgt-tool-stat__label">Sets at 100%</div>
-      </div>
-      {% if achievements.tiers %}
-      <div class="cgt-tool-stat {{ '' if achievements.platinums else 'cgt-tool-stat--muted' }}">
-        <div class="cgt-tool-stat__value">{{ "{:,}".format(achievements.platinums) }}</div>
-        <div class="cgt-tool-stat__label">Platinums</div>
-      </div>
-      {% endif %}
     </div>
-    {# Per source, the Library widget's badge-and-count row; the count is
-       earned over on-file, which is every set behind a played game. #}
-    <div>
-      {% for s in achievements.sources %}
-      <div class="cgt-detail-list-row d-flex align-items-center gap-2">
-        <span class="tag-badge {{ s.css }}">{{ s.label }}</span>
-        <span class="cgt-tool-card__body fw-semibold ms-auto">{{ "{:,}".format(s.earned) }} <span class="text-secondary fw-normal">/ {{ "{:,}".format(s.total) }}</span></span>
-      </div>
-      {% endfor %}
-      {% if achievements.tiers %}
-      {# The review card's tier legend: the glyph is the tier, the number
-         stays neutral. #}
-      <div class="cgt-detail-list-row cgt-trophy-tiers cgt-tool-card__body">
-        {% for t in achievements.tiers %}
-        <span class="cgt-trophy-tier cgt-trophy-tier--{{ t.tier }}" title="{{ t.tier | capitalize }} — {{ t.earned }} of {{ t.total }}">
-          {% include "partials/_icon_trophy.svg" %}{{ "{:,}".format(t.earned) }}
-        </span>
-        {% endfor %}
-      </div>
-      {% endif %}
-    </div>
-    {% if achievements.recent %}
-    <div class="cgt-tool-card__body cgt-home-subhead">Recent unlocks</div>
-    <div>
+    {% endfor %}
+  </div>
+
+  {% if achievements.recent %}
+  <div class="cgt-tool-card">
+    <div class="cgt-tool-card__title">Recent unlocks</div>
+    {# Fills the card like Recently completed: more rows are sent than fit. #}
+    <div class="cgt-fill-list">
       {% for a in achievements.recent %}
       {# A set with no game in the library yet (a PC copy whose Steam game
          has not synced) still earned the trophy: it lists, it just has
@@ -210,8 +201,8 @@
       {% if a.entry_id %}</a>{% else %}</div>{% endif %}
       {% endfor %}
     </div>
-    {% endif %}
   </div>
+  {% endif %}
   {% endif %}
 
 </div>

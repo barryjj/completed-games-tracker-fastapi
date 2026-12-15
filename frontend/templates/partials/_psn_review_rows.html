@@ -53,8 +53,12 @@
           {% if r.proposed_igdb_id %}
           {% if r.igdb and r.igdb.year %}{{ r.igdb.year }}{% endif %}
           {% if r.igdb and r.igdb.type %}{% if r.igdb.year %} &middot; {% endif %}{{ r.igdb.type }}{% endif %}
-          {# A bundle's games, as IGDB lists them (#235). #}
-          {% if r.igdb and r.igdb.contains %} &middot; <span class="cgt-psn-contains" title="{{ r.igdb.contains | join(', ') }}">Contains {{ r.igdb.contains | join(', ') }}</span>{% endif %}
+          {# A bundle's games, as IGDB lists them (#235): a count that opens the
+             list under this line, so a six-game bundle doesn't take two lines. #}
+          {% if r.igdb and r.igdb.contains %}{% set _n = r.igdb.contains | length %} &middot; <span class="cgt-psn-contains-toggle" role="button" tabindex="0"
+                aria-expanded="false" aria-controls="psn-contains-{{ r.key }}"
+                onclick="var l = document.getElementById(this.getAttribute('aria-controls')); l.hidden = !l.hidden; this.setAttribute('aria-expanded', String(!l.hidden))"
+                onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">{{ _n }} game{{ 's' if _n != 1 }}</span>{% endif %}
           {% if r.proposal_status == "pending" and r.proposed_title %}
           {% if r.igdb and (r.igdb.year or r.igdb.type) %} &middot; {% endif %}<span class="text-decoration-line-through">{{ r.name }}</span>
           {% endif %}
@@ -66,6 +70,11 @@
           <span class="cgt-psn-unmatched">No IGDB match</span>
           {% endif %}
         </div>
+        {% if r.proposed_igdb_id and r.igdb and r.igdb.contains %}
+        <ul class="cgt-psn-contains" id="psn-contains-{{ r.key }}" hidden>
+          {% for g in r.igdb.contains %}<li>{{ g }}</li>{% endfor %}
+        </ul>
+        {% endif %}
       </div>
     </div>
   </td>
