@@ -163,14 +163,14 @@ CSS classes are `tag-platform-{accent}` where accent is any of the 14 Catppuccin
 | `red` | Nintendo (all: NES/SNES/N64/GameCube/Wii/Wii U/Switch/Switch 2/handhelds/add-ons) |
 | `lavender` | PlayStation (all: PS1–5/PSP/Vita/PSVR/PSVR2) |
 | `green` | Xbox (all), Android |
-| `yellow` | Sega (all: Genesis/Saturn/Dreamcast/Game Gear/Master System/Sega CD/32X/SG-1000) |
+| `yellow` | None by default — `tag-platform-unknown` uses it for a platform string that matched nothing, so a platform given yellow reads like that warning |
 | `peach` | Atari (all), 3DO, Evercade |
 | `sapphire` | PC (Windows), Linux, DOS, Amiga |
 | `sky` | Mac, iOS, Web browser |
 | `teal` | Steam |
 | `mauve` | TurboGrafx / NEC PC Engine family |
 | `maroon` | Neo Geo family |
-| `blue` | Meta Quest / Oculus VR headsets |
+| `blue` | Sega (all: Genesis/Saturn/Dreamcast/Game Gear/Master System/Sega CD/32X/SG-1000; moved from yellow in #195), Meta Quest / Oculus VR headsets |
 | `flamingo` | Arcade |
 | `pink` | WonderSwan family |
 | `rosewater` | Playdate |
