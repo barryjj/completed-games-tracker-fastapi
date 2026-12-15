@@ -7819,6 +7819,38 @@ def test_unmatched_rows_are_looked_up_again_once_and_a_bundle_lists_its_games(db
     assert facts["type"] == "Bundle" and facts["contains"][0] == "Amnesia: The Dark Descent"
 
 
+def test_a_bundle_row_lists_its_games_behind_an_igdb_pill_and_sonys_name_is_a_tooltip(client, db_session):
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    db_session.add(
+        models.PsnReviewCandidate(
+            user_id=user.id,
+            external_id="CUSA05882_00",
+            title="Amnesia Collection",
+            kind="title_fix",
+            status="pending",
+            raw_data={
+                "platform": "PS4",
+                "igdbMeta": {"year": "2015", "game_type": 3, "contains": ["Amnesia: The Dark Descent", "Amnesia: Justine"]},
+            },
+            proposed_title="Amnesia: Collection",
+            proposed_igdb_id=555,
+            proposal_status="pending",
+        )
+    )
+    db_session.commit()
+
+    body = client.get("/tools/psn-review", headers={"HX-Request": "true"}).text
+    # The count is a pill in the IGDB chip's colour, the list under it.
+    assert 'class="cgt-expander tag-igdb"' in body
+    assert "2 games" in body and "<li>Amnesia: Justine</li>" in body
+    # What Sony called it is on the proposed title's hover, not struck through
+    # on the meta line.
+    assert 'title="Sony\'s name: Amnesia Collection"' in body or 'title="Sony&#39;s name: Amnesia Collection"' in body
+    assert "line-through" not in body
+
+
 def test_confirming_a_bundle_match_creates_a_collection(db_session):
     _seed_platforms(db_session)
     user = _user(db_session, "bundle")

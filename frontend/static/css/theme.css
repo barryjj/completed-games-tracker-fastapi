@@ -2541,18 +2541,50 @@ body:has(.cgt-match-nav--sticky) {
    Confirm over Preview/Not a match -- so nothing floats between them. The
    two inputs sit under the row, one click away, starting under the thumb.
    Confidence and dismissal are the page's tabs, not groups in the list. */
-/* The app's own disclosure arrow -- the ▶ the global details rule draws --
-   quarter-turned when its row is open. Not .cgt-chevron: that is the
-   toolbar drawer's glyph. */
+/* Expander pill: a count that opens a list under its line ("2 entries" on
+   Match review, a bundle's "3 games" on PSN review). One shape on both pages;
+   the colour is the badge the list comes from -- the row's platform class
+   (tag-platform-*) or tag-igdb -- added alongside, so it follows the user's
+   platform accents and each palette's ink. :where() keeps the uncoloured
+   fallback at zero specificity so those classes win wherever they sit.
+   The opened list hangs off the same tree guide as .cgt-result-row__sources. */
+:where(.cgt-expander) {
+  color: var(--ctp-subtext0);
+  background-color: color-mix(in srgb, var(--ctp-subtext0) 12%, transparent);
+}
+.cgt-expander {
+  display: inline-flex;
+  align-items: center;
+  gap: .3em;
+  padding: .05em .5em .05em .6em;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 999px;
+  font: inherit;
+  font-size: .72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cgt-expander:hover,
+.cgt-expander[aria-expanded="true"] {
+  background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent),
+                                    color-mix(in srgb, currentColor 10%, transparent));
+}
+/* A chevron drawn from two borders: points right, turns down when open. Not
+   .cgt-chevron: that is the toolbar drawer's glyph. */
 .cgt-disclosure {
   display: inline-block;
-  margin: 0 .2em;
-  font-size: .65em;
+  width: .42em;
+  height: .42em;
+  margin-right: .1em;
+  border-right: .14em solid currentColor;
+  border-bottom: .14em solid currentColor;
+  transform: rotate(-45deg);
   transition: transform .15s;
   flex-shrink: 0;
 }
-.cgt-disclosure::before { content: "▶"; }
-.cgt-result-row--open .cgt-result-row__toggle .cgt-disclosure { transform: rotate(90deg); }
+[aria-expanded="true"] > .cgt-disclosure { transform: rotate(45deg); }
 
 /* On the list's own surface: a background here read as a band of its own.
    --cgt-thumb-x is where the thumbnail starts, and the tree guide hangs from
@@ -2605,18 +2637,7 @@ body:has(.cgt-match-nav--sticky) {
 .cgt-result-stat--platform .tag-badge { font-size: .65rem; }
 .cgt-result-stat--hours { width: 4.75rem; }
 .cgt-result-stat--progress { width: 8.5rem; }
-.cgt-result-row__toggle {
-  display: inline-flex;
-  align-items: center;
-  margin-top: .15rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: .75rem;
-  color: var(--ctp-blue);
-  white-space: nowrap;
-  cursor: pointer;
-}
+.cgt-result-row__toggle { margin-top: .25rem; }
 .cgt-result-row__actions {
   display: flex;
   flex-direction: column;
@@ -3723,25 +3744,30 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-psn-media-app {
   color: var(--ctp-subtext0);
 }
-/* A bundle's game count (#235): click to list its games under the line. The
-   match page's twistie (.cgt-disclosure), in the line's own ink rather than
-   a link colour, turning down when open. */
-.cgt-psn-contains-toggle {
-  cursor: pointer;
-  white-space: nowrap;
-}
-.cgt-psn-contains-toggle:hover,
-.cgt-psn-contains-toggle[aria-expanded="true"] {
-  color: var(--ctp-text);
-}
-.cgt-psn-contains-toggle[aria-expanded="true"] .cgt-disclosure {
-  transform: rotate(90deg);
-}
+/* A bundle's games (#235), opened by its IGDB-green expander pill: the match
+   page's tree guide -- a rule down the left, a tick into each line -- with the
+   same measures as .cgt-result-row__sources. */
 .cgt-psn-contains {
-  margin: 0.3rem 0 0;
-  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin: 0.35rem 0 0;
+  padding: 0 0 0 0.75rem;
+  list-style: none;
+  border-left: 2px solid var(--ctp-surface1);
   font-size: 0.75rem;
   color: var(--ctp-subtext0);
+}
+.cgt-psn-contains > li {
+  position: relative;
+}
+.cgt-psn-contains > li::before {
+  content: "";
+  position: absolute;
+  left: -0.75rem;
+  top: 50%;
+  width: 0.5rem;
+  border-top: 2px solid var(--ctp-surface1);
 }
 /* A grouped row's line for a platform with no trophy set: same shape, the
    glyph dimmed further, no hover. */
@@ -3861,9 +3887,11 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 }
 
 /* PSN review: a title the IGDB check proposes replacing (#180). Marked rather
-   than silently swapped — the struck-through original sits beside it so what
-   Sony called it stays visible until the decision is made. */
+   than silently swapped — hovering it shows what Sony called it ("Sony's
+   name: …"), so the original stays one hover away until the decision is made
+   without taking a place on the meta line. */
 .cgt-psn-proposed {
+  cursor: help;
   border-bottom: 1px dashed var(--ctp-teal);
 }
 

@@ -47,21 +47,19 @@
           <span class="tag-badge tag-verdict-auto"
                 title="Platform and identity are both settled — this would import on its own once automation is switched on">Auto-import</span>
           {% endif %}
-          <span class="cgt-import-title{% if r.proposal_status == "pending" and r.proposed_title %} cgt-psn-proposed{% endif %}">{{ r.proposed_title if r.proposal_status == "pending" and r.proposed_title else r.name }}</span>
+          <span class="cgt-import-title{% if r.proposal_status == "pending" and r.proposed_title %} cgt-psn-proposed" title="Sony's name: {{ r.name }}{% endif %}">{{ r.proposed_title if r.proposal_status == "pending" and r.proposed_title else r.name }}</span>
         </div>
         <div class="cgt-psn-row-meta">
           {% if r.proposed_igdb_id %}
           {% if r.igdb and r.igdb.year %}{{ r.igdb.year }}{% endif %}
           {% if r.igdb and r.igdb.type %}{% if r.igdb.year %} &middot; {% endif %}{{ r.igdb.type }}{% endif %}
-          {# A bundle's games, as IGDB lists them (#235): a count that opens the
-             list under this line, so a six-game bundle doesn't take two lines. #}
-          {% if r.igdb and r.igdb.contains %}{% set _n = r.igdb.contains | length %} &middot; <span class="cgt-psn-contains-toggle" role="button" tabindex="0"
+          {# A bundle's games, as IGDB lists them (#235): an IGDB-green expander
+             pill that opens the list under this line, so a six-game bundle
+             doesn't take two lines. #}
+          {% if r.igdb and r.igdb.contains %}{% set _n = r.igdb.contains | length %} &middot; <span class="cgt-expander tag-igdb" role="button" tabindex="0"
                 aria-expanded="false" aria-controls="psn-contains-{{ r.key }}"
                 onclick="var l = document.getElementById(this.getAttribute('aria-controls')); l.hidden = !l.hidden; this.setAttribute('aria-expanded', String(!l.hidden))"
                 onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); this.click(); }">{{ _n }} game{{ 's' if _n != 1 }}<span class="cgt-disclosure" aria-hidden="true"></span></span>{% endif %}
-          {% if r.proposal_status == "pending" and r.proposed_title %}
-          {% if r.igdb and (r.igdb.year or r.igdb.type) %} &middot; {% endif %}<span class="text-decoration-line-through">{{ r.name }}</span>
-          {% endif %}
           {% elif r.kind == "media_app" %}
           {# Not a failed match: media apps are never looked up, and come here
              so keeping Netflix in the library is your call, not the sync's. #}

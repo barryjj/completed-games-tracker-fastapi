@@ -410,6 +410,16 @@ box until keyboard focus. Keep it **outside** the swapped area, tied to the
 filter form with `form=`: triggers bind to it once, at load. The count is then
 refreshed with `hx-select-oob`. Completions only so far.
 
+### Expander pill
+A count that opens a list under its line (`.cgt-expander`): Match review's
+"2 entries", a PSN bundle's "3 games". A rounded pill with a border chevron
+(`.cgt-disclosure`) inside, after the text; it turns down when open, driven by
+`aria-expanded="true"` on the pill. **The colour is the badge the list comes
+from**, added as a second class: the row's `platform_tag_class` on Match review
+(a Steam match gets a Steam pill), `tag-igdb` for IGDB data. No colour class
+falls back to subtext grey. The opened list hangs off a tree guide: a 2px
+`--ctp-surface1` rule down the left and a tick into each line, never bullets.
+
 ---
 
 ## Library Grid / List Views
