@@ -1797,19 +1797,18 @@ body:has(.cgt-sticky-actions) {
 .cgt-select-mode .cgt-bulk-check { display: inline-block; }
 .cgt-select-mode .library-row-clickable { cursor: default; }
 
-.cgt-service-badge {
+/* A copy you have through a subscription, not owned (#164): a flag chip in
+   the detail pane's badge row beside the platform, like DLC or Collection --
+   it describes this copy, not the game. It sat in the metadata grid as a
+   raised grey box, the one boxed control among plain-text rows. PS Plus
+   gold, through the yellow ink so it stays readable on the light palettes;
+   the icon tells it apart from the unknown-platform chip's yellow. */
+.tag-service {
   display: inline-flex;
   align-items: center;
   gap: 0.3em;
-  padding: 0.1em 0.5em 0.1em 0.35em;
-  border: 1px solid var(--ctp-surface1);
-  border-radius: 5px;
-  background-color: var(--ctp-surface0);
-  color: var(--ctp-subtext);
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
+  color: var(--cgt-yellow-ink, var(--ctp-yellow));
+  background: color-mix(in srgb, var(--ctp-yellow) var(--cgt-chip-wash, 15%), transparent);
 }
 
 .cgt-score-chip {

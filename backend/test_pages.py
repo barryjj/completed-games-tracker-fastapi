@@ -723,6 +723,33 @@ def test_detail_pane_psn_entry_links_to_ps_store(client, db_session):
     assert b"store.playstation.com" not in rb.content
 
 
+def test_detail_pane_flags_a_ps_plus_copy_beside_its_platform(client, db_session):
+    """A copy you have through PS Plus (#164) is flagged in the badge row next
+    to the platform chip -- a fact about this copy -- not as a boxed "Access"
+    row in the game's metadata. An owned copy shows nothing."""
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    entries = {}
+    for title, membership in (("Final Fantasy VII Remake", "PS_PLUS"), ("Astro Bot", "NONE")):
+        game = models.Game(title=title)
+        db_session.add(game)
+        db_session.flush()
+        rel = models.GameRelease(game_id=game.id, platform="PS4", source="psn", external_id=title, raw_data={"membership": membership})
+        db_session.add(rel)
+        db_session.flush()
+        entries[membership] = models.UserLibraryEntry(user_id=user.id, release_id=rel.id, import_source="psn_import")
+        db_session.add(entries[membership])
+    db_session.commit()
+
+    hx = {"HX-Request": "true"}
+    plus = client.get(f"/library/entries/{entries['PS_PLUS'].id}/detail", headers=hx).text
+    badges = plus[plus.index("cgt-detail-body") : plus.index("cgt-detail-meta")]
+    assert 'class="tag-badge tag-service"' in badges and "PS Plus" in badges, "in the badge row"
+    assert "<dt>Access</dt>" not in plus, "no longer a metadata row"
+    owned = client.get(f"/library/entries/{entries['NONE'].id}/detail", headers=hx).text
+    assert "tag-service" not in owned
+
+
 def test_detail_pane_404_for_other_users_entry(client, db_session):
     _signup_and_login(client, username="alice")
     alice = db_session.query(models.User).filter_by(username="alice").first()

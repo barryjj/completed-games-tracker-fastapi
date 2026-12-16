@@ -1476,6 +1476,9 @@ def _import_one(db: Session, user: models.User, item: dict, platform_id: int, re
                 import_source="psn_import",
             )
         )
+        # Flushed so a second title ID of the same copy, later in this sync,
+        # finds this entry instead of making a duplicate (#235).
+        db.flush()
         return "added"
     if playtime is not None:
         entry.playtime_minutes = playtime
@@ -1483,6 +1486,68 @@ def _import_one(db: Session, user: models.User, item: dict, platform_id: int, re
         entry.last_played_at = last_played
     entry.updated_at = datetime.datetime.now(datetime.UTC)
     return "updated"
+
+
+def _sku_play(raw: dict, item: dict) -> dict:
+    """One copy's play stats across the title IDs that share its trophy set
+    on one platform (#235): a demo whose progress carries into the game (Sony
+    put FF XVI's demo on the game's trophy list; 3h there, 93h in the game),
+    or a PS+ edition beside the bought one. One copy, so its time is the SUM.
+
+    Kept per title ID in `playBySku`, so a re-sync replaces each ID's figure
+    rather than adding it again, whichever order the IDs arrive in. Only
+    title IDs count: a record keyed by its trophy set is the same game seen
+    without an entitlement, not a second copy. Returns the keys to write onto
+    the row -- playBySku, the summed playDuration, the latest lastPlayed --
+    or nothing to change."""
+    play = dict(raw.get("playBySku") or {})
+    if not play and raw.get("titleId"):
+        mine = duration_to_minutes(raw.get("playDuration"))
+        if mine is not None:
+            play[raw["titleId"]] = mine
+    minutes = duration_to_minutes(item.get("playDuration"))
+    if item.get("titleId") and minutes is not None:
+        play[item["titleId"]] = minutes
+    out: dict = {}
+    if play:
+        out["playBySku"] = play
+        out["playDuration"] = f"PT{sum(play.values())}M"
+    last = max((v for v in (raw.get("lastPlayed"), item.get("lastPlayed")) if v), default=None)
+    if last:
+        out["lastPlayed"] = last
+    return out
+
+
+def _fold_into_decided(db: Session, user: models.User, row: models.PsnReviewCandidate, item: dict, twin: bool) -> dict:
+    """A crawled item that belongs to a row already decided in review: its
+    own record, or (twin) a second title ID on the row's trophy set and
+    platform. The decision stands; the row learns the ID and its playtime,
+    and the item to re-import carries the row's identity with the copy's
+    summed time -- so the existing entry is refreshed, not a second one made.
+
+    A twin that already got a pending row of its own -- the lookup used to
+    search pending rows only, so FF XVI's second ID landed back in the queue
+    after the first was confirmed -- is folded away here."""
+    raw = dict(row.raw_data or {})
+    raw.update(_sku_play(raw, item))
+    if twin:
+        ext = external_id_for(item)
+        raw["aliasIds"] = sorted((set(raw.get("aliasIds") or []) | {ext}) - {row.external_id, None})
+        for stale in (
+            db.query(models.PsnReviewCandidate)
+            .filter(
+                models.PsnReviewCandidate.user_id == user.id,
+                models.PsnReviewCandidate.status == "pending",
+                models.PsnReviewCandidate.external_id == ext,
+            )
+            .all()
+        ):
+            db.delete(stale)
+    row.raw_data = raw
+    out = {**item, **{k: raw[k] for k in ("playDuration", "lastPlayed") if raw.get(k)}}
+    if twin:
+        out.update({k: raw.get(k) for k in ("titleId", "productId", "npCommunicationId")})
+    return out
 
 
 def _upsert_review_candidate(db: Session, user: models.User, item: dict, kind: str) -> models.PsnReviewCandidate | None:
@@ -1498,6 +1563,7 @@ def _upsert_review_candidate(db: Session, user: models.User, item: dict, kind: s
     ext_id = external_id_for(item)
     if not ext_id:
         return None
+    incoming = item  # this ID's own play stats, before any join below
     row = (
         db.query(models.PsnReviewCandidate)
         .filter(models.PsnReviewCandidate.user_id == user.id, models.PsnReviewCandidate.external_id == ext_id)
@@ -1593,7 +1659,10 @@ def _upsert_review_candidate(db: Session, user: models.User, item: dict, kind: s
         for k, v in (row.raw_data or {}).items()
         if k in ("storeTitle", "rejectedTitle", "proposalVersion", "searchProfile", "matchedVia", "artForTitle", "artForYear", "igdbMeta")
     }
-    row.raw_data = {**item, **carried, **({"aliasIds": sorted(alias_ids)} if alias_ids else {})}
+    # Playtime is per title ID and summed (#235), so a joined SKU's time
+    # survives its sibling's refresh -- see _sku_play.
+    play = _sku_play(row.raw_data or {}, incoming)
+    row.raw_data = {**item, **carried, **({"aliasIds": sorted(alias_ids)} if alias_ids else {}), **play}
     return row if row.status == "pending" else None
 
 
@@ -1667,6 +1736,21 @@ def import_merged(db: Session, user: models.User, merged: list[dict]) -> dict:
         .filter(models.PsnReviewCandidate.user_id == user.id, models.PsnReviewCandidate.status != "pending")
         .all()
     }
+    # A decided row also answers for every id it has carried, and for any
+    # other title ID on its trophy set and platform (#235): FF XVI's 93-hour
+    # copy arrived under a second ID after the first was confirmed and went
+    # back into the queue as if new. A confirmed row speaks for the set over
+    # a dismissed one (a group's consumed second SKU is dismissed).
+    decided_alias: dict[str, models.PsnReviewCandidate] = {}
+    decided_set: dict[tuple[str, str], models.PsnReviewCandidate] = {}
+    for r in decided.values():
+        raw = r.raw_data or {}
+        for alias in raw.get("aliasIds") or []:
+            decided_alias.setdefault(alias, r)
+        if raw.get("npCommunicationId"):
+            key = (raw["npCommunicationId"], (raw.get("platform") or "").upper())
+            if key not in decided_set or (r.status == "confirmed" and decided_set[key].status != "confirmed"):
+                decided_set[key] = r
     # Identity vetting needs somewhere to check identity AGAINST. With no IGDB
     # credentials the queue would ask questions nothing can answer, so the
     # pre-creation review only switches on when a lookup is actually available.
@@ -1711,6 +1795,16 @@ def import_merged(db: Session, user: models.User, merged: list[dict]) -> dict:
             _reopen_for_better_data(row, item)
             reopened += 1
             continue
+        twin = False
+        if row is None:
+            row = decided_alias.get(external_id_for(item))
+        set_row = decided_set.get((item.get("npCommunicationId"), (item.get("platform") or "").upper()))
+        # No row of its own, or only the dismissed one a group's confirm left
+        # behind for its second SKU: it is the confirmed copy's other ID.
+        if set_row is not None and set_row is not row and (row is None or (row.status == "dismissed" and set_row.status == "confirmed")):
+            row, twin = set_row, True
+        if row is not None:
+            item = _fold_into_decided(db, user, row, item, twin)
         if row is None and len(platform_candidates(item)) > 1:
             if _upsert_review_candidate(db, user, item, "cross_play") is not None:
                 needs_review += 1

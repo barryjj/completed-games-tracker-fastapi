@@ -187,7 +187,10 @@ The `platform_color` Jinja filter still exists for legacy uses — it now accept
 **Legacy semantic classes** (`tag-platform-steam`, `tag-platform-nintendo`, etc.) are kept for
 unlinked entries using the string heuristic. New code should use the accent-key classes.
 
-Other badge classes: `tag-dlc`, `tag-collection`, `tag-in-collection`.
+Other badge classes: `tag-dlc`, `tag-collection`, `tag-in-collection`, and `tag-service`: a copy
+you have through a subscription, not owned (PS Plus gold, with the service's icon). Facts about
+the copy are flags in the detail pane's badge row beside the platform chip, not rows in the
+game's metadata grid.
 
 ---
 

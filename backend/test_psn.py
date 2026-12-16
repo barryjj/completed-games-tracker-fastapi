@@ -6344,6 +6344,103 @@ def test_a_second_sku_for_the_same_set_joins_the_row(client, db_session):
     assert row.raw_data["titleId"] == "CUSA05892_00"
 
 
+# FINAL FANTASY XVI on PS5, from the real library (#235): the demo
+# (PPSA13802, played before launch) is on the game's trophy set, so its
+# progress carried into the game (PPSA10664). One copy; its time is the sum.
+_FF16 = {"npCommunicationId": "NPWR19955_00", "name": "FINAL FANTASY XVI", "platform": "PS5", "sources": ["played", "titles"]}
+_FF16_DEMO = {**_FF16, "titleId": "PPSA13802_00", "playDuration": "PT2H58M41S", "lastPlayed": "2023-06-17T16:42:06Z"}
+_FF16_GAME = {**_FF16, "titleId": "PPSA10664_00", "playDuration": "PT93H25S", "lastPlayed": "2024-05-31T06:40:57Z"}
+
+
+def test_a_second_title_id_on_one_set_adds_its_playtime_once(client, db_session):
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    # Twice over: a re-sync replaces each ID's figure, it doesn't add it again.
+    for item in (_FF16_DEMO, _FF16_GAME, _FF16_DEMO, _FF16_GAME):
+        psn._upsert_review_candidate(db_session, user, dict(item), "title_fix")
+        db_session.commit()
+
+    (row,) = db_session.query(models.PsnReviewCandidate).all()
+    assert row.raw_data["playBySku"] == {"PPSA13802_00": 178, "PPSA10664_00": 5580}
+    assert psn.duration_to_minutes(row.raw_data["playDuration"]) == 178 + 5580
+    assert row.raw_data["lastPlayed"] == _FF16_GAME["lastPlayed"], "the latest play of either ID"
+
+
+@pytest.mark.parametrize("game_first", [False, True])
+def test_a_confirmed_sets_second_title_id_folds_into_it_not_back_into_the_queue(db_session, game_first):
+    """FF XVI was confirmed from the demo's ID; the next sync brought the
+    game's ID on the same set, and the lookup that joins a second ID only
+    searched PENDING rows -- so it landed back in the queue as if new, with
+    the real 93 hours on it and PS5 "taken"."""
+    _seed_platforms(db_session)
+    user = _user(db_session)
+    db_session.add(
+        models.PsnReviewCandidate(
+            user_id=user.id,
+            external_id="PPSA13802_00",
+            title="FINAL FANTASY XVI",
+            kind="title_fix",
+            status="confirmed",
+            chosen_platforms=["PS5"],
+            raw_data=dict(_FF16_DEMO),
+        )
+    )
+    db_session.commit()
+    psn.import_merged(db_session, user, [dict(_FF16_DEMO)])
+    # Before this fix the second ID got a pending row of its own.
+    db_session.add(
+        models.PsnReviewCandidate(
+            user_id=user.id,
+            external_id="PPSA10664_00",
+            title="FINAL FANTASY XVI",
+            kind="title_fix",
+            status="pending",
+            raw_data=dict(_FF16_GAME),
+        )
+    )
+    db_session.commit()
+
+    items = [_FF16_GAME, _FF16_DEMO] if game_first else [_FF16_DEMO, _FF16_GAME]
+    for _ in range(2):  # and a re-sync changes nothing
+        psn.import_merged(db_session, user, [dict(i) for i in items])
+
+    assert psn.review_pending_count(db_session, user.id) == 0, "the stray row is folded away"
+    (row,) = db_session.query(models.PsnReviewCandidate).all()
+    assert (row.external_id, row.status, row.raw_data["aliasIds"]) == ("PPSA13802_00", "confirmed", ["PPSA10664_00"])
+    (entry,) = db_session.query(models.UserLibraryEntry).filter_by(user_id=user.id).all()
+    assert entry.release.external_id == "PPSA13802_00", "the existing entry, not a second one"
+    assert entry.playtime_minutes == 178 + 5580, "demo time carried into the game: the sum, in either order"
+    assert entry.last_played_at.strftime("%Y-%m-%d") == "2024-05-31"
+
+
+def test_a_groups_consumed_second_sku_still_adds_its_playtime(db_session):
+    """Both IDs in the queue at once: confirming the group dismisses the second
+    as consumed. It is still the same copy, so its time counts."""
+    _seed_platforms(db_session)
+    user = _user(db_session)
+    for ext, item, status, chosen in (
+        ("PPSA13802_00", _FF16_DEMO, "confirmed", ["PS5"]),
+        ("PPSA10664_00", _FF16_GAME, "dismissed", None),
+    ):
+        db_session.add(
+            models.PsnReviewCandidate(
+                user_id=user.id,
+                external_id=ext,
+                title="FINAL FANTASY XVI",
+                kind="title_fix",
+                status=status,
+                chosen_platforms=chosen,
+                raw_data=dict(item),
+            )
+        )
+    db_session.commit()
+    psn.import_merged(db_session, user, [dict(_FF16_DEMO), dict(_FF16_GAME)])
+
+    (entry,) = db_session.query(models.UserLibraryEntry).filter_by(user_id=user.id).all()
+    assert entry.playtime_minutes == 178 + 5580
+
+
 def test_the_search_window_is_wide_enough_to_reach_the_right_game():
     """The real "God of War" on PS3, in IGDB's order: Ascension first, God of
     War II, Ghost of Sparta, Saga, Origins Collection, God of War III -- and the

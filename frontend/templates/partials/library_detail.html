@@ -171,6 +171,11 @@
     {# Badges row: platform + flags. #}
     <div class="mb-2 d-flex flex-wrap gap-1 align-items-center">
       <span class="tag-badge {{ release.platform_tag_class }}">{{ release.display_platform }}</span>
+      {# Ownership vs subscription -- a copy you only have through a service
+         (#164), flagged beside the platform. Owned copies show nothing.
+         Digital-vs-physical was tried and removed: PSN can't see discs, so
+         it was unknowable and unused. #}
+      {% if entitlement_meta.service %}{% set service = entitlement_meta.service %}{% include "partials/_service_badge.html" %}{% endif %}
       {% if game.is_dlc %}<span class="tag-badge tag-dlc">DLC</span>{% endif %}
       {% if game.is_collection %}<span class="tag-badge tag-collection">Collection</span>{% endif %}
       {% if game.parent_id and not game.is_dlc %}<span class="tag-badge tag-in-collection">In collection</span>{% endif %}
@@ -267,16 +272,6 @@
       <dd>{{ entry.playtime_minutes | playtime_human }}</dd>
       {% endif %}
 
-      {% if entitlement_meta.service %}
-      {# Ownership vs subscription — a copy you only have through a service
-         (#164). Owned copies show nothing. Digital-vs-physical was tried and
-         removed: PSN can't see discs, so it was unknowable and unused. #}
-      <dt>Access</dt>
-      <dd>
-        {% set service = entitlement_meta.service %}
-        {% include "partials/_service_badge.html" %}
-      </dd>
-      {% endif %}
 
       {% if release.external_id %}
       <dt>{{ release.source | capitalize }} ID</dt>
