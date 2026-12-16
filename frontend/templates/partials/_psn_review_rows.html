@@ -40,6 +40,12 @@
           {% if r.proposed_igdb_id %}
           <span class="tag-badge tag-igdb" title="Matched to IGDB {{ r.proposed_igdb_id }}">IGDB</span>
           {% endif %}
+          {# A proposed rename is a chip beside the IGDB one that proposed it --
+             the title stays plain text, and PlayStation's name is in the hover
+             box. Auto-import keeps the right-most place (#239). #}
+          {% if r.proposal_status == "pending" and r.proposed_title %}
+          <span class="tag-badge tag-renamed" tabindex="0">Renamed<span class="cgt-plat-pop cgt-name-pop" role="tooltip"><span class="cgt-plat-pop__label">PlayStation name</span>{{ r.name }}<span class="cgt-plat-pop__meta">Confirming uses the IGDB name.</span></span></span>
+          {% endif %}
           {% if r.set_count > 1 and r.set_index %}
           <span class="tag-badge tag-source" title="PSN returns {{ r.set_count }} trophy sets for this title and doesn't say which platform each covers">Set {{ r.set_index }} of {{ r.set_count }}</span>
           {% endif %}
@@ -47,14 +53,7 @@
           <span class="tag-badge tag-verdict-auto"
                 title="Platform and identity are both settled — this would import on its own once automation is switched on">Auto-import</span>
           {% endif %}
-          {# A proposed rename: IGDB's name, dashed, with PlayStation's in a hover
-             box like the trophy popover's -- one hover away, not a struck-through
-             name taking room on the meta line. #}
-          {% if r.proposal_status == "pending" and r.proposed_title %}
-          <span class="cgt-import-title cgt-psn-proposed" tabindex="0">{{ r.proposed_title }}<span class="cgt-plat-pop cgt-name-pop" role="tooltip"><span class="cgt-plat-pop__label">PlayStation name</span>{{ r.name }}<span class="cgt-plat-pop__meta">Confirming uses the IGDB name above.</span></span></span>
-          {% else %}
-          <span class="cgt-import-title">{{ r.name }}</span>
-          {% endif %}
+          <span class="cgt-import-title">{{ r.proposed_title if r.proposal_status == "pending" and r.proposed_title else r.name }}</span>
         </div>
         <div class="cgt-psn-row-meta">
           {% if r.proposed_igdb_id %}

@@ -3890,24 +3890,27 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 }
 
 /* PSN review: a title the IGDB check proposes replacing (#180). Marked rather
-   than silently swapped — hovering it opens the trophy popover's box with
-   PlayStation's name, so the original stays one hover away until the decision
-   is made without taking a place on the meta line. The box is absolute, so
-   nothing in the row moves; focus opens it too. */
-.cgt-psn-proposed {
+   than silently swapped — a "Renamed" chip beside the IGDB chip, and hovering
+   it opens the trophy popover's box with PlayStation's name, so the original
+   stays one hover away without taking a place on the meta line. The box is
+   absolute, so nothing in the row moves; focus opens it too. */
+.tag-renamed {
   position: relative;
   cursor: help;
-  border-bottom: 1px dashed var(--ctp-teal);
+  color: var(--cgt-teal-ink, var(--ctp-teal));
+  background: color-mix(in srgb, var(--ctp-teal) var(--cgt-chip-wash, 15%), transparent);
 }
-.cgt-psn-proposed:hover .cgt-name-pop,
-.cgt-psn-proposed:focus-visible .cgt-name-pop {
+.tag-renamed:hover .cgt-name-pop,
+.tag-renamed:focus-visible .cgt-name-pop {
   display: block;
 }
-/* The box sits inside the title, so it would inherit the title's size and
-   weight; it reads at the popover's own. */
+/* The box sits inside the chip, so it would inherit the chip's caps, tracking
+   and weight; it reads at the popover's own. */
 .cgt-name-pop {
   font-size: 0.8rem;
   font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
   color: var(--ctp-text);
 }
 .cgt-plat-pop__label {

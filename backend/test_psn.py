@@ -7942,12 +7942,15 @@ def test_a_bundle_row_lists_its_games_behind_an_igdb_pill_and_its_playstation_na
     # The count is a pill in the IGDB chip's colour, the list under it.
     assert 'class="cgt-expander tag-igdb"' in body
     assert "2 games" in body and "<li>Amnesia: Justine</li>" in body
-    # PlayStation's name is in a hover box on the proposed title, not struck
+    # A Renamed chip right after the IGDB chip carries PlayStation's name in
+    # its hover box; the title itself is IGDB's, plain, and nothing is struck
     # through on the meta line.
-    title = body[body.index("cgt-psn-proposed") :]
+    title = body[body.index('class="cgt-psn-row-title"') :]
     title = title[: title.index("cgt-psn-row-meta")]
-    assert "Amnesia: Collection" in title and "cgt-name-pop" in title
+    assert title.index("tag-igdb") < title.index("tag-renamed")
     assert "PlayStation name</span>Amnesia Collection" in title
+    assert '<span class="cgt-import-title">Amnesia: Collection</span>' in title
+    assert "cgt-psn-proposed" not in body
     assert "line-through" not in body
 
 
