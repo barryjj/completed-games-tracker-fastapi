@@ -47,7 +47,14 @@
           <span class="tag-badge tag-verdict-auto"
                 title="Platform and identity are both settled — this would import on its own once automation is switched on">Auto-import</span>
           {% endif %}
-          <span class="cgt-import-title{% if r.proposal_status == "pending" and r.proposed_title %} cgt-psn-proposed" title="Sony's name: {{ r.name }}{% endif %}">{{ r.proposed_title if r.proposal_status == "pending" and r.proposed_title else r.name }}</span>
+          {# A proposed rename: IGDB's name, dashed, with PlayStation's in a hover
+             box like the trophy popover's -- one hover away, not a struck-through
+             name taking room on the meta line. #}
+          {% if r.proposal_status == "pending" and r.proposed_title %}
+          <span class="cgt-import-title cgt-psn-proposed" tabindex="0">{{ r.proposed_title }}<span class="cgt-plat-pop cgt-name-pop" role="tooltip"><span class="cgt-plat-pop__label">PlayStation name</span>{{ r.name }}<span class="cgt-plat-pop__meta">Confirming uses the IGDB name above.</span></span></span>
+          {% else %}
+          <span class="cgt-import-title">{{ r.name }}</span>
+          {% endif %}
         </div>
         <div class="cgt-psn-row-meta">
           {% if r.proposed_igdb_id %}

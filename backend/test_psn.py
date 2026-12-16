@@ -7916,7 +7916,7 @@ def test_unmatched_rows_are_looked_up_again_once_and_a_bundle_lists_its_games(db
     assert facts["type"] == "Bundle" and facts["contains"][0] == "Amnesia: The Dark Descent"
 
 
-def test_a_bundle_row_lists_its_games_behind_an_igdb_pill_and_sonys_name_is_a_tooltip(client, db_session):
+def test_a_bundle_row_lists_its_games_behind_an_igdb_pill_and_its_playstation_name_on_hover(client, db_session):
     _seed_platforms(db_session)
     token = _signup_and_login(client)
     user = db_session.query(models.User).filter_by(api_token=token).first()
@@ -7942,9 +7942,12 @@ def test_a_bundle_row_lists_its_games_behind_an_igdb_pill_and_sonys_name_is_a_to
     # The count is a pill in the IGDB chip's colour, the list under it.
     assert 'class="cgt-expander tag-igdb"' in body
     assert "2 games" in body and "<li>Amnesia: Justine</li>" in body
-    # What Sony called it is on the proposed title's hover, not struck through
-    # on the meta line.
-    assert 'title="Sony\'s name: Amnesia Collection"' in body or 'title="Sony&#39;s name: Amnesia Collection"' in body
+    # PlayStation's name is in a hover box on the proposed title, not struck
+    # through on the meta line.
+    title = body[body.index("cgt-psn-proposed") :]
+    title = title[: title.index("cgt-psn-row-meta")]
+    assert "Amnesia: Collection" in title and "cgt-name-pop" in title
+    assert "PlayStation name</span>Amnesia Collection" in title
     assert "line-through" not in body
 
 

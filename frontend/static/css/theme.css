@@ -3890,12 +3890,34 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 }
 
 /* PSN review: a title the IGDB check proposes replacing (#180). Marked rather
-   than silently swapped — hovering it shows what Sony called it ("Sony's
-   name: …"), so the original stays one hover away until the decision is made
-   without taking a place on the meta line. */
+   than silently swapped — hovering it opens the trophy popover's box with
+   PlayStation's name, so the original stays one hover away until the decision
+   is made without taking a place on the meta line. The box is absolute, so
+   nothing in the row moves; focus opens it too. */
 .cgt-psn-proposed {
+  position: relative;
   cursor: help;
   border-bottom: 1px dashed var(--ctp-teal);
+}
+.cgt-psn-proposed:hover .cgt-name-pop,
+.cgt-psn-proposed:focus-visible .cgt-name-pop {
+  display: block;
+}
+/* The box sits inside the title, so it would inherit the title's size and
+   weight; it reads at the popover's own. */
+.cgt-name-pop {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: var(--ctp-text);
+}
+.cgt-plat-pop__label {
+  display: block;
+  margin-bottom: 0.1rem;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ctp-overlay1);
 }
 
 /* PSN review: the row's name is an input, because a trophy-set name and an
