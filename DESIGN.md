@@ -80,11 +80,16 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   12-month bar strip (`.cgt-month-bars`, single hue, tooltips carry exact counts), library
   platform breakdown (badge + count rows linking to the filtered library), recently
   completed list with cover thumbnails (rows deep-link to `/completions?detail=N`),
-  needs-attention counts. Achievements are two short cards stacked in one column:
-  numbers per platform (badge, then its own count / At 100% / Platinums for PlayStation,
-  never summed across platforms; other trophy tiers in the count's tooltip), and Recent
-  unlocks as a fill list like Recently completed. Widget pin/customize is restructure
-  phase 3.
+  needs-attention counts. **Three columns at most** (`.cgt-home-grid`, named areas): This
+  year over Needs attention, then Library and Recently completed at full height; two
+  columns below Bootstrap's lg, a stack below md. Four ~300px columns squeezed every list.
+  Achievements are a **band across the full width** under the columns (`.cgt-home-ach`):
+  one card per platform, side by side, never summed across platforms. Each card: the
+  platform badge + noun as its title, its numbers (count / At 100% / Platinums for
+  PlayStation; other trophy tiers in the count's tooltip) in three fixed columns
+  (`.cgt-ach-stats`) so At 100% lines up between cards, and its own three latest unlocks
+  beside them (under them when the card is narrow). No mixed unlock list: a weekend of
+  Steam unlocks pushed every trophy off it. Widget pin/customize is restructure phase 3.
 
 - **Tools** (`/tools`) — recurring operations as `.cgt-tool-card` cards: Steam sync, match
   review, spreadsheet import, artwork. The yellow pending-matches badge lives on the Tools

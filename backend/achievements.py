@@ -295,19 +295,16 @@ def views_for(db: Session, user_id: int, release: "models.GameRelease") -> list[
     return [v for v in (set_view(db, user_id, s, sid) for s, sid in sets_of(release)) if v]
 
 
-def recent_unlocks(db: Session, user_id: int, limit: int = 8) -> list[dict]:
+def recent_unlocks(db: Session, user_id: int, limit: int = 8, source: str | None = None) -> list[dict]:
     """The account's latest unlocks, newest first, each with the game it
     belongs to: an owning entry to link to when there is one, else the set's
-    own title -- a set with no entry yet still earned the trophy."""
+    own title -- a set with no entry yet still earned the trophy. `source`
+    keeps to one platform's ("steam", "psn")."""
     ua = models.UserAchievement
-    rows = (
-        db.query(ua)
-        .filter(ua.user_id == user_id, ua.earned == True, ua.earned_at.isnot(None))  # noqa: E712
-        .options(joinedload(ua.definition))
-        .order_by(ua.earned_at.desc(), ua.id.desc())
-        .limit(limit)
-        .all()
-    )
+    query = db.query(ua).filter(ua.user_id == user_id, ua.earned == True, ua.earned_at.isnot(None))  # noqa: E712
+    if source:
+        query = query.filter(ua.definition.has(source=source))
+    rows = query.options(joinedload(ua.definition)).order_by(ua.earned_at.desc(), ua.id.desc()).limit(limit).all()
     keys = {(a.definition.source, a.definition.set_id) for a in rows}
     owned = owners(db, user_id, keys)
     titles = {

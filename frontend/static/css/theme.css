@@ -3016,17 +3016,32 @@ html[data-bs-theme="dark"] #match-tabs .badge {
   font-size: 0.7rem;
   color: var(--ctp-overlay1);
 }
-/* Home's Achievements card: one block per platform -- its badge over its own
-   numbers -- with a rule between blocks. */
-.cgt-ach-platform {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.4rem;
+/* Home's achievement band: one card per platform, side by side across the
+   page's width (one card spans it alone). Each card: its numbers on the left,
+   its own latest unlocks beside them -- under them once the card is too
+   narrow for both. The numbers sit in three fixed columns in every card, so
+   At 100% lines up from Steam to PlayStation whatever the first label's
+   length, and Steam simply has no third. */
+.cgt-home-ach {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
 }
-.cgt-ach-platform + .cgt-ach-platform {
-  border-top: 1px solid var(--ctp-surface0);
-  padding-top: 0.6rem;
+.cgt-ach-card__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem 1.75rem;
+}
+.cgt-ach-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 6rem);
+  column-gap: 0.5rem;
+  margin: 0.15rem 0;
+}
+.cgt-ach-card__recent {
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 
 /* Month bar strip (This-year Home widget): 12 columns, completions per
@@ -3319,52 +3334,41 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   color: var(--ctp-text);
 }
 
-/* Paired layout: two short widgets share a column, list-shaped ones take the
-   full height beside them. The first real size tier — before this, every card
-   was forced to the tallest one's height, so widening one list handed the
-   short cards a screenful of dead space.
-   Column flow, so source order fills top-to-bottom within a column before
-   moving right; the two short cards are adjacent in the markup for that reason. */
-.cgt-tool-grid--paired {
-  grid-template-columns: none;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(2, minmax(0, auto));
-  grid-auto-columns: minmax(300px, 1fr);
+/* Home: three columns at most. The short pair (This year over Needs
+   attention) shares the first; Library and Recently completed take the full
+   height beside it; the achievement band runs the whole width under them.
+   Four columns of ~300px squeezed every list -- full dates ate half of
+   Recently completed's rows. Named areas, so the placement is stated rather
+   than left to auto-flow; an area whose card isn't rendered stays empty.
+   Three columns need Bootstrap's lg container (936px of content, ~300px a
+   column); below it two, and a plain stack below md. */
+.cgt-home-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas:
+    "year lib done"
+    "attn lib done"
+    "ach  ach ach";
   grid-auto-rows: auto;
   align-items: stretch;
 }
-.cgt-tool-grid--paired .cgt-tool-card--tall {
-  grid-row: span 2;
-}
-/* Five cards is four columns in column flow: 4 x 300px + gaps = 1,248px of
-   content. That is the .container's width, not the viewport's -- Bootstrap
-   caps it at 1,116px of content below its xxl edge (1,400px), so four columns
-   only fit from there up. Below that, and above the single-column fallback,
-   two columns in row flow: the short pair sits side by side and the list
-   cards fill a row each. Scoped to a grid that actually has a fifth card, so
-   four cards keep the three-column pairing they had. The breakpoint was once
-   1,250px (the content width), which ran the fourth column off the page for
-   windows between 1,250 and 1,400px wide. */
-@media (max-width: 1399.98px) {
-  .cgt-tool-grid--paired:has(> :nth-child(5)) {
-    grid-auto-flow: row;
+.cgt-home-year { grid-area: year; }
+.cgt-home-attn { grid-area: attn; }
+.cgt-home-lib  { grid-area: lib; }
+.cgt-home-done { grid-area: done; }
+.cgt-home-ach  { grid-area: ach; }
+@media (max-width: 991.98px) {
+  .cgt-home-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: none;
-  }
-  .cgt-tool-grid--paired:has(> :nth-child(5)) .cgt-tool-card--tall {
-    grid-row: auto;
+    grid-template-areas:
+      "year attn"
+      "lib  done"
+      "ach  ach";
   }
 }
-/* Below two columns' worth there's nothing to pair — fall back to a plain
-   stack, or column flow would run the cards off the side. */
-@media (max-width: 900px) {
-  .cgt-tool-grid--paired {
-    grid-auto-flow: row;
-    grid-template-columns: 1fr;
-    grid-template-rows: none;
-  }
-  .cgt-tool-grid--paired .cgt-tool-card--tall {
-    grid-row: auto;
+@media (max-width: 767.98px) {
+  .cgt-home-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "year" "attn" "lib" "done" "ach";
   }
 }
 
@@ -3388,7 +3392,7 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 }
 .cgt-fill-list > * { width: 100%; margin: 0; }
 /* Stacked one card per row, nothing sets the height: a plain list of 12. */
-@media (max-width: 900px) {
+@media (max-width: 767.98px) {
   .cgt-fill-list { flex: none; min-height: 0; display: block; overflow: visible; }
   .cgt-fill-list > :nth-child(n + 13) { display: none; }
 }

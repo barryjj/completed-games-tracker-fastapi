@@ -9,7 +9,7 @@
 
 {# Same refetch-on-jobs-done as the Tools grid — sync results and pending
    counts stay live on the landing page. #}
-<div class="cgt-tool-grid cgt-tool-grid--paired" id="home-widgets"
+<div class="cgt-tool-grid cgt-home-grid" id="home-widgets"
      hx-get="/"
      hx-select="#home-widgets"
      hx-disinherit="hx-select"
@@ -17,7 +17,7 @@
      hx-trigger="cgt:jobsDone from:body">
 
   {# ── Completions this year ──────────────────────────────────────────── #}
-  <div class="cgt-tool-card">
+  <div class="cgt-tool-card cgt-home-year">
     <div class="cgt-tool-card__title">This year</div>
     <div class="cgt-tool-stats">
       {# The number IS the link — buttons in the footer made the cards
@@ -55,7 +55,7 @@
   </div>
 
   {# ── Needs attention ────────────────────────────────────────────────── #}
-  <div class="cgt-tool-card">
+  <div class="cgt-tool-card cgt-home-attn">
     <div class="cgt-tool-card__title">Needs attention</div>
     {# Per-bucket breakdown, not totals — same reading as the review page's
        tabs so the widget tells you where the work actually is. Zeros go
@@ -99,7 +99,7 @@
   </div>
 
   {# ── Library ────────────────────────────────────────────────────────── #}
-  <div class="cgt-tool-card cgt-tool-card--tall">
+  <div class="cgt-tool-card cgt-tool-card--tall cgt-home-lib">
     <div class="cgt-tool-card__title">Library</div>
     <div class="cgt-tool-stats">
       <a class="cgt-tool-stat cgt-tool-stat--lavender cgt-tool-stat--link" href="/library">
@@ -126,7 +126,7 @@
   </div>
 
   {# ── Recently completed ─────────────────────────────────────────────── #}
-  <div class="cgt-tool-card cgt-tool-card--tall">
+  <div class="cgt-tool-card cgt-tool-card--tall cgt-home-done">
     <div class="cgt-tool-card__title">Recently completed</div>
     {% if recent_completions %}
     {# Fills the card: more rows than fit are sent, and only whole ones show. #}
@@ -148,61 +148,56 @@
   </div>
 
   {# ── Achievements ───────────────────────────────────────────────────── #}
-  {# Absent, not zeros, until a sync has fetched something. Two short cards
-     stacked in one column, like This year over Needs attention: the numbers
-     per platform, then the unlock list in Recently completed's shape. They
-     were one tall card, and the list under the stats made it the busiest
-     thing on the page. #}
+  {# Absent, not zeros, until a sync has fetched something. A band across the
+     page's width under the columns: one card per platform, never summed --
+     its numbers, then its own latest unlocks. One mixed list let a weekend
+     of Steam unlocks push every trophy off it. #}
   {% if achievements %}
-  <div class="cgt-tool-card">
-    <div class="cgt-tool-card__title">Achievements</div>
+  <div class="cgt-home-ach">
     {% for s in achievements.sources %}
-    <div class="cgt-ach-platform">
-      <span class="tag-badge {{ s.css }}">{{ s.label }}</span>
-      <div class="cgt-tool-stats">
-        <div class="cgt-tool-stat {{ ('cgt-tool-stat--' ~ s.accent) if s.earned else 'cgt-tool-stat--muted' }}"
-             {% if s.tiers_title %}title="{{ s.tiers_title }}"{% endif %}>
-          <div class="cgt-tool-stat__value">{{ "{:,}".format(s.earned) }}</div>
-          <div class="cgt-tool-stat__label">{{ s.noun }}</div>
+    <div class="cgt-tool-card">
+      <div class="cgt-tool-card__title"><span class="tag-badge {{ s.css }}">{{ s.label }}</span>{{ s.noun }}</div>
+      <div class="cgt-ach-card__body">
+        <div class="cgt-ach-stats">
+          <div class="cgt-tool-stat {{ ('cgt-tool-stat--' ~ s.accent) if s.earned else 'cgt-tool-stat--muted' }}"
+               {% if s.tiers_title %}title="{{ s.tiers_title }}"{% endif %}>
+            <div class="cgt-tool-stat__value">{{ "{:,}".format(s.earned) }}</div>
+            <div class="cgt-tool-stat__label">{{ s.noun }}</div>
+          </div>
+          <div class="cgt-tool-stat {{ 'cgt-tool-stat--green' if s.perfect else 'cgt-tool-stat--muted' }}">
+            <div class="cgt-tool-stat__value">{{ "{:,}".format(s.perfect) }}</div>
+            <div class="cgt-tool-stat__label">At 100%</div>
+          </div>
+          {% if s.platinums is not none %}
+          <div class="cgt-tool-stat {{ '' if s.platinums else 'cgt-tool-stat--muted' }}">
+            <div class="cgt-tool-stat__value">{{ "{:,}".format(s.platinums) }}</div>
+            <div class="cgt-tool-stat__label">Platinums</div>
+          </div>
+          {% endif %}
         </div>
-        <div class="cgt-tool-stat {{ 'cgt-tool-stat--green' if s.perfect else 'cgt-tool-stat--muted' }}">
-          <div class="cgt-tool-stat__value">{{ "{:,}".format(s.perfect) }}</div>
-          <div class="cgt-tool-stat__label">At 100%</div>
-        </div>
-        {% if s.platinums is not none %}
-        <div class="cgt-tool-stat {{ '' if s.platinums else 'cgt-tool-stat--muted' }}">
-          <div class="cgt-tool-stat__value">{{ "{:,}".format(s.platinums) }}</div>
-          <div class="cgt-tool-stat__label">Platinums</div>
+        {% if s.recent %}
+        <div class="cgt-ach-card__recent">
+          {% for a in s.recent %}
+          {# A set with no game in the library yet (a PC copy whose Steam game
+             has not synced) still earned the trophy: it lists, it just has
+             nowhere to link to (#222). #}
+          {% if a.entry_id %}<a class="cgt-detail-list-row d-flex align-items-center gap-2" href="/library?detail={{ a.entry_id }}">
+          {% else %}<div class="cgt-detail-list-row d-flex align-items-center gap-2">{% endif %}
+            {% if a.icon_url %}<img class="cgt-ach-icon" src="{{ a.icon_url }}" alt="" loading="lazy">
+            {% else %}<div class="cgt-ach-icon cgt-ach-icon--empty"></div>{% endif %}
+            <span class="d-flex flex-column" style="min-width: 0;">
+              <span class="text-truncate small">{{ a.name }}</span>
+              <span class="text-truncate cgt-ach-game">{{ a.game_title }}</span>
+            </span>
+            <span class="cgt-list-row-date flex-shrink-0 ms-auto">{{ a.earned_at.strftime("%b %-d, %Y") }}</span>
+          {% if a.entry_id %}</a>{% else %}</div>{% endif %}
+          {% endfor %}
         </div>
         {% endif %}
       </div>
     </div>
     {% endfor %}
   </div>
-
-  {% if achievements.recent %}
-  <div class="cgt-tool-card">
-    <div class="cgt-tool-card__title">Recent unlocks</div>
-    {# Fills the card like Recently completed: more rows are sent than fit. #}
-    <div class="cgt-fill-list">
-      {% for a in achievements.recent %}
-      {# A set with no game in the library yet (a PC copy whose Steam game
-         has not synced) still earned the trophy: it lists, it just has
-         nowhere to link to (#222). #}
-      {% if a.entry_id %}<a class="cgt-detail-list-row d-flex align-items-center gap-2" href="/library?detail={{ a.entry_id }}">
-      {% else %}<div class="cgt-detail-list-row d-flex align-items-center gap-2">{% endif %}
-        {% if a.icon_url %}<img class="cgt-ach-icon" src="{{ a.icon_url }}" alt="" loading="lazy">
-        {% else %}<div class="cgt-ach-icon cgt-ach-icon--empty"></div>{% endif %}
-        <span class="d-flex flex-column" style="min-width: 0;">
-          <span class="text-truncate small">{{ a.name }}</span>
-          <span class="text-truncate cgt-ach-game">{{ a.game_title }}</span>
-        </span>
-        <span class="cgt-list-row-date flex-shrink-0 ms-auto">{{ a.earned_at.strftime("%b %-d, %Y") }}</span>
-      {% if a.entry_id %}</a>{% else %}</div>{% endif %}
-      {% endfor %}
-    </div>
-  </div>
-  {% endif %}
   {% endif %}
 
 </div>

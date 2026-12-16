@@ -170,8 +170,9 @@ def _achievement_summary(db: Session, user_id: int) -> dict | None:
     syncs write for every set the source reports: a game in review, a PC
     copy with no Steam game yet, a PS5 set also played on Steam -- each
     counted once, because the set is the account's and not the copy's.
-    Recent unlocks read the per-account rows and resolve their game through
-    the ownership lookup.
+    Recent unlocks are per platform too, read from the per-account rows with
+    their game resolved through the ownership lookup: one mixed list let a
+    weekend of Steam unlocks push every trophy off it.
     """
     sets = (
         db.query(models.UserAchievementSet).filter(models.UserAchievementSet.user_id == user_id, models.UserAchievementSet.total > 0).all()
@@ -212,9 +213,10 @@ def _achievement_summary(db: Session, user_id: int) -> dict | None:
                 "perfect": side["perfect"],
                 "platinums": side["tiers"]["platinum"]["earned"] if tiers else None,
                 "tiers_title": " · ".join(f"{t.capitalize()} {c['earned']:,} of {c['total']:,}" for t, c in tiers),
+                "recent": _achievements.recent_unlocks(db, user_id, limit=3, source=key),
             }
         )
-    return {"sources": sources, "recent": _achievements.recent_unlocks(db, user_id, limit=12)}
+    return {"sources": sources}
 
 
 # TODO(phase 3): user-configurable yearly goal — hardcoded until widget

@@ -3006,35 +3006,35 @@ def test_needs_attention_surfaces_missing_artwork(client, db_session):
     assert "All caught up." not in body
 
 
-def test_home_pairs_the_short_widgets_into_one_column(client, db_session):
+def test_home_places_each_widget_in_its_named_area(client, db_session):
     """Every card used to be forced to the tallest one's height, so widening the
     Library list handed the two short cards a screenful of dead space. They
-    share a column now; the list-shaped cards span both rows.
-
-    Source order matters: the grid flows by column, so the two short cards have
-    to be adjacent in the markup to land in the same one."""
+    share a column; the list-shaped cards span both rows beside them. Three
+    columns at most -- four squeezed every list -- so each card names its
+    area in the grid rather than relying on where auto-flow drops it."""
     _signup_and_login(client)
     body = client.get("/").text
 
-    assert "cgt-tool-grid--paired" in body
+    assert "cgt-home-grid" in body
     # Scope to the grid — "Library" also appears in the nav, ahead of it.
     grid = body[body.index('id="home-widgets"') :]
-    order = [grid.index(t) for t in ("This year", "Needs attention", "Library", "Recently completed")]
-    assert order == sorted(order), "short widgets must be adjacent, before the tall ones"
+    for area, title in (("year", "This year"), ("attn", "Needs attention"), ("lib", "Library"), ("done", "Recently completed")):
+        card = grid[grid.index(f"cgt-home-{area}") :]
+        assert card[: card.index("</div>")].endswith(title), f"{title} sits in the {area} area"
     assert grid.count("cgt-tool-card--tall") == 2
 
     # Tools keeps the plain uniform grid — this is a Home-only layout.
     tools = client.get("/tools").text
-    assert "cgt-tool-grid--paired" not in tools
+    assert "cgt-home-grid" not in tools
 
 
 def test_home_achievements_widget_is_absent_until_something_is_on_file(client, db_session):
     """No Steam or PSN sync means no card -- not a card of zeros beside the
-    real ones. Four cards keep their three-column pairing."""
+    real ones."""
     _signup_and_login(client)
     body = client.get("/").text
     grid = body[body.index('id="home-widgets"') :]
-    assert "Achievements" not in grid
+    assert "Achievements" not in grid and "cgt-home-ach" not in grid
     assert grid.count("cgt-tool-card--tall") == 2
 
 
@@ -3096,9 +3096,9 @@ def test_home_achievements_widget_counts_per_platform_and_lists_recent_unlocks(c
     set (#136). Totals read the account's per-set summaries, which a sync
     records for every set the source reports -- a game in review counts as
     much as a confirmed one (#222). Each platform counts on its own: Steam
-    achievements and PlayStation trophies are never summed. Recent unlocks
-    are their own card, the account's rows newest first, linking to a game
-    that shows the set, or naming the set when no game does yet."""
+    achievements and PlayStation trophies are never summed. Each platform's
+    card lists its own unlocks, newest first, linking to a game that shows
+    the set, or naming the set when no game does yet."""
     import datetime
 
     _signup_and_login(client)
@@ -3107,13 +3107,13 @@ def test_home_achievements_widget_counts_per_platform_and_lists_recent_unlocks(c
 
     body = client.get("/").text
     grid = body[body.index('id="home-widgets"') :]
-    card = grid[grid.index("Achievements") :]
-    # Two short cards in one column, not a third tall one.
+    band = grid[grid.index("cgt-home-ach") :]
+    # A band of platform cards, not a third tall one.
     assert grid.count("cgt-tool-card--tall") == 2
+    assert "Recent unlocks" not in band, "no mixed list: each platform has its own"
 
-    stats = card[: card.index("Recent unlocks")]
-    split = stats.index("tag-platform-lavender")
-    steam, psn = stats[stats.index("tag-platform-teal") : split], stats[split:]
+    split = band.index("tag-platform-lavender")
+    steam, psn = band[band.index("tag-platform-teal") : split], band[split:]
     # Steam: 1 of Half-Life 2's 2 achievements; nothing at 100%; no platinums.
     assert "Steam" in steam and ">1<" in steam and "Achievements" in steam and "cgt-tool-stat--teal" in steam
     assert "At 100%" in steam and ">0<" in steam and "Platinums" not in steam
@@ -3122,21 +3122,23 @@ def test_home_achievements_widget_counts_per_platform_and_lists_recent_unlocks(c
     assert "At 100%" in psn and "cgt-tool-stat--green" in psn and "Platinums" in psn
     # The other tiers ride on the trophy count's tooltip; no silver anywhere.
     assert 'title="Platinum 1 of 1 · Gold 3 of 3 · Bronze 0 of 1"' in psn
-    assert "Earned" not in stats and ">5<" not in stats, "no cross-platform sum"
+    assert "Earned" not in band and ">5<" not in band, "no cross-platform sum"
 
-    recent = card[card.index("Recent unlocks") :]
-    order = [recent.index(n) for n in ("Father and Son", "Past Haunts", "Defiant", "Transcendence")]
+    # Each card lists only its own platform's unlocks.
+    assert "Defiant" in steam and "Father and Son" not in steam and "Transcendence" not in steam
+    assert "Defiant" not in psn
+    order = [psn.index(n) for n in ("Father and Son", "Past Haunts", "Transcendence")]
     assert order == sorted(order), "newest unlock first"
-    assert "Lambda Locator" not in recent and "Chosen Guest" not in recent, "unearned rows are not unlocks"
+    assert "Lambda Locator" not in band and "Chosen Guest" not in band, "unearned rows are not unlocks"
     hl = db_session.query(models.GameRelease).filter_by(source="steam", external_id="220").one().library_entries[0]
-    assert f'href="/library?detail={hl.id}"' in recent
-    assert 'src="https://x/defiant.jpg"' in recent and "cgt-ach-icon--empty" in recent
-    assert "Half-Life 2" in recent and "Mar 8, 2024" in recent
+    assert f'href="/library?detail={hl.id}"' in steam
+    assert 'src="https://x/defiant.jpg"' in steam and "cgt-ach-icon--empty" in psn
+    assert "Half-Life 2" in steam and "Mar 8, 2024" in steam
     # Journey is still in review: its unlock lists under the set's own name,
     # with nothing to link to.
-    at = recent.index("Transcendence")
-    row_start = recent.rindex("cgt-detail-list-row", 0, at)
-    journey = recent[row_start - len('<div class="') : at + 200]
+    at = psn.index("Transcendence")
+    row_start = psn.rindex("cgt-detail-list-row", 0, at)
+    journey = psn[row_start - len('<div class="') : at + 200]
     assert journey.startswith('<div class="cgt-detail-list-row'), "no link: no game shows the set yet"
     assert "Journey" in journey and datetime.date(2023, 1, 1).strftime("%b %-d, %Y") in journey
 
@@ -3184,7 +3186,7 @@ def test_home_counts_a_pc_copys_trophies_once_and_beside_its_steam_achievements(
     db_session.commit()
 
     stats = client.get("/").text.split('id="home-widgets"')[1]
-    stats = stats[stats.index("Achievements") :]
+    stats = stats[stats.index("cgt-home-ach") :]
     # Steam 1 achievement and PlayStation 2 trophies, both from one game --
     # each on its own platform, never summed.
     split = stats.index("tag-platform-lavender")
@@ -3197,7 +3199,7 @@ def test_home_counts_a_pc_copys_trophies_once_and_beside_its_steam_achievements(
     _entry("psn", "PS5", "PPSA30000_00", "MARVEL Tōkon (PS5)", tokon_set)
     db_session.commit()
     again = client.get("/").text.split('id="home-widgets"')[1]
-    again = again[again.index("Achievements") :]
+    again = again[again.index("cgt-home-ach") :]
     psn_block = again[again.index("tag-platform-lavender") :]
     assert ">2<" in psn_block and ">4<" not in psn_block, "one NPWR, counted once"
 
@@ -3221,11 +3223,11 @@ def test_home_achievements_widget_shows_a_psn_only_library_from_its_totals(clien
     )
     db_session.commit()
     grid = client.get("/").text.split('id="home-widgets"')[1]
-    assert "Achievements" in grid
-    stats = grid[grid.index("Achievements") :]
+    assert "cgt-home-ach" in grid
+    stats = grid[grid.index("cgt-home-ach") :]
     assert ">1<" in stats and "PlayStation" in stats and "Trophies" in stats
-    assert "tag-platform-teal" not in stats, "no Steam block without Steam sets"
-    assert "Recent unlocks" not in stats, "no rows, no unlock list"
+    assert "tag-platform-teal" not in stats, "no Steam card without Steam sets"
+    assert "cgt-ach-card__recent" not in stats, "no rows, no unlock list"
 
 
 def test_match_review_list_shows_what_confirm_produces(client, db_session):
