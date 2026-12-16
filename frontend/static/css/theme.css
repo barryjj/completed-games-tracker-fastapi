@@ -2540,35 +2540,35 @@ body:has(.cgt-match-nav--sticky) {
    Confirm over Preview/Not a match -- so nothing floats between them. The
    two inputs sit under the row, one click away, starting under the thumb.
    Confidence and dismissal are the page's tabs, not groups in the list. */
-/* Expander pill: a count that opens a list under its line ("2 entries" on
-   Match review, a bundle's "3 games" on PSN review). One shape on both pages;
-   the colour is the badge the list comes from -- the row's platform class
-   (tag-platform-*) or tag-igdb -- added alongside, so it follows the user's
-   platform accents and each palette's ink. :where() keeps the uncoloured
-   fallback at zero specificity so those classes win wherever they sit.
+/* Expander: a count that opens a list under its line ("2 entries" on Match
+   review, a bundle's "3 games" on PSN review). Coloured text and a chevron,
+   no box: as a pill it was one more box of the chips' colour right under
+   them, and taller than the line it sat in. The colour is the badge the list
+   comes from -- the row's platform class (tag-platform-*) or tag-igdb --
+   added alongside, so it follows the user's platform accents and each
+   palette's ink; those classes' chip wash is dropped below (this rule comes
+   later at the same specificity). :where() keeps the uncoloured fallback at
+   zero specificity so the colour classes win wherever they sit.
    The opened list hangs off the same tree guide as .cgt-result-row__sources. */
 :where(.cgt-expander) {
   color: var(--ctp-subtext0);
-  background-color: color-mix(in srgb, var(--ctp-subtext0) 12%, transparent);
 }
 .cgt-expander {
   display: inline-flex;
   align-items: center;
   gap: .3em;
-  padding: .05em .5em .05em .6em;
-  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
-  border-radius: 999px;
+  padding: 0;
+  border: 0;
+  background: none;
   font: inherit;
-  font-size: .72rem;
+  font-size: .75rem;
   font-weight: 600;
-  line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
 }
-.cgt-expander:hover,
-.cgt-expander[aria-expanded="true"] {
-  background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent),
-                                    color-mix(in srgb, currentColor 10%, transparent));
+.cgt-expander:hover {
+  text-decoration: underline;
+  text-underline-offset: .15em;
 }
 /* A chevron drawn from two borders: points right, turns down when open. Not
    .cgt-chevron: that is the toolbar drawer's glyph. */
@@ -3736,7 +3736,7 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   gap: 0.3rem;
 }
 .cgt-psn-row-meta {
-  margin-top: 0.15rem;
+  margin-top: 0.3rem;
   font-size: 0.75rem;
   color: var(--ctp-subtext0);
 }
