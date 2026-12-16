@@ -3890,15 +3890,17 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 }
 
 /* PSN review: a title the IGDB check proposes replacing (#180). Marked rather
-   than silently swapped — a "Renamed" chip beside the IGDB chip, and hovering
-   it opens the trophy popover's box with PlayStation's name, so the original
-   stays one hover away without taking a place on the meta line. The box is
-   absolute, so nothing in the row moves; focus opens it too. */
+   than silently swapped — a "Renamed" chip beside the IGDB chip, in the IGDB
+   chip's colours because IGDB is where the new name came from (teal would read
+   as Steam). Hovering it opens the trophy popover's box with PlayStation's
+   name, so the original stays one hover away without taking a place on the
+   meta line. The box is absolute, so nothing in the row moves; focus opens it
+   too. */
 .tag-renamed {
   position: relative;
   cursor: help;
-  color: var(--cgt-teal-ink, var(--ctp-teal));
-  background: color-mix(in srgb, var(--ctp-teal) var(--cgt-chip-wash, 15%), transparent);
+  color: var(--cgt-igdb-ink);
+  background: color-mix(in srgb, var(--ctp-green) 18%, transparent);
 }
 .tag-renamed:hover .cgt-name-pop,
 .tag-renamed:focus-visible .cgt-name-pop {

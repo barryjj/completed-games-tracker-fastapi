@@ -187,7 +187,7 @@ The `platform_color` Jinja filter still exists for legacy uses — it now accept
 **Legacy semantic classes** (`tag-platform-steam`, `tag-platform-nintendo`, etc.) are kept for
 unlinked entries using the string heuristic. New code should use the accent-key classes.
 
-Other badge classes: `tag-renamed` (teal; PSN review list, right after the IGDB chip, marks a
+Other badge classes: `tag-renamed` (IGDB's colours, since IGDB supplied the new name; PSN review list, right after the IGDB chip, marks a
 pending IGDB rename and holds PlayStation's name in a `.cgt-plat-pop` hover box; Auto-import
 stays the right-most chip), `tag-dlc`, `tag-collection`, `tag-in-collection`, and `tag-service`: a copy
 you have through a subscription, not owned (PS Plus gold, with the service's icon). Facts about
