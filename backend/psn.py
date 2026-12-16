@@ -2707,9 +2707,63 @@ def _igdb_facts(item: dict) -> dict | None:
         "year": meta.get("year"),
         "type": _IGDB_TYPE_LABELS.get(meta.get("game_type")),
         "url": f"https://www.igdb.com/games/{meta['slug']}" if meta.get("slug") else None,
-        # A bundle's games, as IGDB lists them (#235).
-        "contains": meta.get("contains") or [],
+        # A bundle's games, as IGDB lists them (#235), each with its DLC.
+        **_bundle_tree(meta.get("contains") or []),
     }
+
+
+# IGDB game_types that are add-ons to a game rather than games: DLC,
+# expansion, season, pack, update. A standalone expansion is a game.
+_IGDB_ADDON_TYPES = {1, 2, 7, 13, 14}
+
+
+def _bundle_tree(contains: list) -> dict:
+    """A bundle's contents as games with their DLC under them, and the count
+    for the expander ("3 games + 11 DLC").
+
+    IGDB counts DLC as games, so a flat list made the Handsome Collection "14
+    games". A DLC whose parent is in the bundle hangs under it, its name
+    without the parent's prefix ("Borderlands 2: Tiny Tina's..." under
+    Borderlands 2 reads "Tiny Tina's..."); one whose parent isn't stays at the
+    top, flagged. Rows matched before the type was fetched stored bare names,
+    which all read as games.
+    """
+    games: list[dict] = []
+    by_id: dict = {}
+    addons = []
+    for c in contains:
+        item = c if isinstance(c, dict) else {"name": c}
+        if not item.get("name"):
+            continue
+        if item.get("game_type") in _IGDB_ADDON_TYPES:
+            addons.append(item)
+            continue
+        node = {"name": item["name"], "dlc": [], "addon": False}
+        games.append(node)
+        if item.get("id"):
+            by_id[item["id"]] = node
+    for item in addons:
+        parent = by_id.get(item.get("parent"))
+        if parent:
+            parent["dlc"].append(_without_prefix(item["name"], parent["name"]))
+        else:
+            games.append({"name": item["name"], "dlc": [], "addon": True})
+    n_games = sum(not g["addon"] for g in games)
+    n_dlc = len(addons)
+    parts = []
+    if n_games:
+        parts.append(f"{n_games} game{'s' if n_games != 1 else ''}")
+    if n_dlc:
+        parts.append(f"{n_dlc} DLC")
+    return {"contains": games, "contains_label": " + ".join(parts)}
+
+
+def _without_prefix(name: str, parent: str) -> str:
+    """A DLC's name without its game's, when it opens with it."""
+    for sep in (": ", " - ", " – "):
+        if name.startswith(parent + sep) and len(name) > len(parent + sep):
+            return name[len(parent + sep) :]
+    return name
 
 
 def _could_be_same_game(a, b) -> bool:
@@ -4568,10 +4622,38 @@ def fill_review_proposals(db: Session, user: models.User, progress_callback=None
         cand.raw_data = {**(cand.raw_data or {}), "proposalVersion": _PROPOSAL_VERSION, "searchProfile": _SEARCH_PROFILE}
         db.commit()
         time.sleep(_PAGE_SLEEP_S)
+    out["bundles_refreshed"] = _refresh_bundle_contents(db, user, exclude=set(map(id, rows)))
     return out
 
 
-def _bundle_contents(user: models.User, bundle_id) -> list[str]:
+def _refresh_bundle_contents(db: Session, user: models.User, exclude: set) -> int:
+    """Re-fetch the contents of matched bundles stored as bare names, from
+    before the list carried each entry's type and parent (DLC counted as
+    games). The list alone -- one call per bundle, not a re-proposal -- and
+    once, since the refreshed list is no longer bare. `exclude` holds the rows
+    the proposal pass just looked up, which fetched theirs already."""
+    stale = [
+        r
+        for r in db.query(models.PsnReviewCandidate).filter_by(user_id=user.id, status="pending").all()
+        if id(r) not in exclude
+        and r.proposed_igdb_id
+        and ((r.raw_data or {}).get("igdbMeta") or {}).get("game_type") == _IGDB_BUNDLE
+        and any(isinstance(c, str) for c in (((r.raw_data or {}).get("igdbMeta") or {}).get("contains") or []))
+    ]
+    refreshed = 0
+    for r in stale:
+        contents = _bundle_contents(user, r.proposed_igdb_id)
+        if not contents:
+            continue
+        meta = {**r.raw_data["igdbMeta"], "contains": contents}
+        r.raw_data = {**r.raw_data, "igdbMeta": meta}
+        db.commit()
+        refreshed += 1
+        time.sleep(_PAGE_SLEEP_S)
+    return refreshed
+
+
+def _bundle_contents(user: models.User, bundle_id) -> list[dict]:
     """What IGDB says a matched bundle contains, for the review card (#235).
     Display only, so a failed lookup is an empty list, not a failed row."""
     from . import igdb

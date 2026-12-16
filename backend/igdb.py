@@ -279,18 +279,28 @@ def search_games_on_platforms(
     return out
 
 
-def bundle_contents(client_id: str, client_secret: str, bundle_id: int, limit: int = 25) -> list[str]:
-    """Names of the games IGDB lists as part of a bundle (#235).
+def bundle_contents(client_id: str, client_secret: str, bundle_id: int, limit: int = 100) -> list[dict]:
+    """What IGDB lists as part of a bundle (#235): id, name, game_type and
+    parent_game id of each.
 
     IGDB records the link on the GAME (its `bundles` field names the bundles
     it's sold in), not on the bundle, so this asks for the games pointing at
-    it. Oldest first, which is usually the series order.
+    it. Oldest first, which is usually the series order. DLC are "games" to
+    IGDB too -- the Handsome Collection is 3 games and 11 DLC -- so the type
+    and parent come along for the review card to tell them apart.
     """
     token = get_token(client_id, client_secret)
-    body = f"fields name, first_release_date; where bundles = ({int(bundle_id)}); sort first_release_date asc; limit {int(limit)};"
+    body = (
+        f"fields name, first_release_date, game_type, parent_game; where bundles = ({int(bundle_id)}); "
+        f"sort first_release_date asc; limit {int(limit)};"
+    )
     resp = httpx.post(f"{_IGDB_BASE}/games", headers=_igdb_headers(client_id, token), content=body, timeout=15)
     resp.raise_for_status()
-    return [g["name"] for g in resp.json() if g.get("name")]
+    return [
+        {"id": g.get("id"), "name": g["name"], "game_type": g.get("game_type"), "parent": g.get("parent_game")}
+        for g in resp.json()
+        if g.get("name")
+    ]
 
 
 def _igdb_image_url(raw_url: str, size: str) -> str:

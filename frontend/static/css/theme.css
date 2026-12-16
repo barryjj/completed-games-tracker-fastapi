@@ -3764,13 +3764,27 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-psn-contains > li {
   position: relative;
 }
+/* The tick meets the item's FIRST line, not its middle: a game with its DLC
+   nested under it is many lines tall. */
 .cgt-psn-contains > li::before {
   content: "";
   position: absolute;
   left: -0.75rem;
-  top: 50%;
+  top: calc(0.5625rem - 1px);
   width: 0.5rem;
   border-top: 2px solid var(--ctp-surface1);
+}
+/* A game's DLC, on their own guide under it. */
+.cgt-psn-contains .cgt-psn-contains {
+  margin-top: 0.2rem;
+}
+/* A DLC whose game isn't in the bundle stays at the top, flagged. */
+.cgt-psn-contains__kind {
+  margin-left: 0.25rem;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--ctp-overlay1);
 }
 /* A grouped row's line for a platform with no trophy set: same shape, the
    glyph dimmed further, no hover. */

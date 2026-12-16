@@ -7167,7 +7167,13 @@ def test_review_rows_carry_the_platinum_and_what_igdb_said(db_session):
     row = psn.import_review_rows(db_session, user.id)[0]
     assert row["platinum"]["name"] == "Trophy of Zeus"
     assert row["platinum"]["description"] == "Unlock all God of War® Trophies"
-    assert row["igdb"] == {"year": "2009", "type": "Remaster", "url": "https://www.igdb.com/games/god-of-war--2", "contains": []}
+    assert row["igdb"] == {
+        "year": "2009",
+        "type": "Remaster",
+        "url": "https://www.igdb.com/games/god-of-war--2",
+        "contains": [],
+        "contains_label": "",
+    }
 
 
 def test_a_row_without_a_platinum_or_a_match_says_nothing_rather_than_guessing(db_session):
@@ -7913,7 +7919,102 @@ def test_unmatched_rows_are_looked_up_again_once_and_a_bundle_lists_its_games(db
     # Once: the next sync spends nothing on the row that still has no match.
     assert psn.fill_review_proposals(db_session, user, store_sleep=0)["checked"] == 0
     facts = psn._igdb_facts(purchase.raw_data)
-    assert facts["type"] == "Bundle" and facts["contains"][0] == "Amnesia: The Dark Descent"
+    assert facts["type"] == "Bundle" and facts["contains"][0]["name"] == "Amnesia: The Dark Descent"
+    # Bare names, as rows matched before the type was fetched stored them,
+    # all count as games.
+    assert facts["contains_label"] == "2 games"
+
+
+def test_a_bundles_dlc_hang_under_their_game_and_are_counted_apart():
+    """IGDB counts DLC as games: the Handsome Collection came back as "14
+    games". Each DLC goes under its own game without that game's prefix, and
+    the count splits them."""
+    bl2, tps = 1, 2
+    contains = [
+        {"id": bl2, "name": "Borderlands 2", "game_type": 0},
+        {"id": 10, "name": "Borderlands 2: Captain Scarlett and Her Pirate's Booty", "game_type": 1, "parent": bl2},
+        {"id": 11, "name": "Borderlands 2: Tiny Tina's Assault on Dragon Keep", "game_type": 2, "parent": bl2},
+        {"id": tps, "name": "Borderlands: The Pre-Sequel", "game_type": 0},
+        {"id": 12, "name": "Borderlands: The Pre-Sequel - Claptastic Voyage", "game_type": 1, "parent": tps},
+        {"id": 13, "name": "Some Other Game: Lone Pack", "game_type": 1, "parent": 999},
+    ]
+    tree = psn._bundle_tree(contains)
+    assert tree["contains_label"] == "2 games + 4 DLC"
+    names = [(g["name"], g["dlc"], g["addon"]) for g in tree["contains"]]
+    assert names == [
+        ("Borderlands 2", ["Captain Scarlett and Her Pirate's Booty", "Tiny Tina's Assault on Dragon Keep"], False),
+        ("Borderlands: The Pre-Sequel", ["Claptastic Voyage"], False),
+        # Its game isn't in the bundle: kept at the top, flagged, name whole.
+        ("Some Other Game: Lone Pack", [], True),
+    ]
+
+
+def test_a_matched_bundle_stored_as_bare_names_has_its_list_refetched_once(db_session, monkeypatch):
+    """Rows matched before the type was fetched would show their DLC as games
+    until re-proposed, which nothing does for a settled row. The re-check
+    refreshes just the list, once."""
+    user = _prop_user(db_session, "u-bundle-refresh")
+    row = _cand(db_session, user, "CUSA02077_00", "Borderlands: The Handsome Collection", proposal_status="accepted", platform="PS4")
+    row.proposed_igdb_id = 777
+    row.raw_data = {
+        "platform": "PS4",
+        "proposalVersion": psn._PROPOSAL_VERSION,
+        "searchProfile": psn._SEARCH_PROFILE,
+        "igdbMeta": {"slug": "bl-hc", "year": "2015", "game_type": 3, "contains": ["Borderlands 2", "Borderlands 2: Some DLC"]},
+    }
+    db_session.commit()
+
+    calls = []
+    fresh = [
+        {"id": 1, "name": "Borderlands 2", "game_type": 0, "parent": None},
+        {"id": 2, "name": "Borderlands 2: Some DLC", "game_type": 1, "parent": 1},
+    ]
+    monkeypatch.setattr(psn, "_PAGE_SLEEP_S", 0)
+    monkeypatch.setattr(psn, "_igdb_search_adapter", lambda *a: lambda t, p, page=0: [])
+    monkeypatch.setattr(psn, "_bundle_contents", lambda u, bid: calls.append(bid) or fresh)
+
+    out = psn.fill_review_proposals(db_session, user, store_sleep=0)
+    assert out["checked"] == 0 and out["bundles_refreshed"] == 1 and calls == [777]
+    db_session.refresh(row)
+    assert row.raw_data["igdbMeta"]["contains"] == fresh
+    assert row.raw_data["igdbMeta"]["slug"] == "bl-hc", "only the list changes"
+    assert psn._igdb_facts(row.raw_data)["contains_label"] == "1 game + 1 DLC"
+    # Once: the list is no longer bare names.
+    assert psn.fill_review_proposals(db_session, user, store_sleep=0)["bundles_refreshed"] == 0
+    assert calls == [777]
+
+
+def test_a_bundle_row_nests_its_dlc_and_counts_them_apart(client, db_session):
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    db_session.add(
+        models.PsnReviewCandidate(
+            user_id=user.id,
+            external_id="CUSA02077_00",
+            title="Borderlands: The Handsome Collection",
+            kind="title_fix",
+            status="pending",
+            raw_data={
+                "platform": "PS4",
+                "igdbMeta": {
+                    "year": "2015",
+                    "game_type": 3,
+                    "contains": [
+                        {"id": 1, "name": "Borderlands 2", "game_type": 0},
+                        {"id": 10, "name": "Borderlands 2: Mr. Torgue's Campaign of Carnage", "game_type": 1, "parent": 1},
+                    ],
+                },
+            },
+            proposed_igdb_id=777,
+            proposal_status="accepted",
+        )
+    )
+    db_session.commit()
+
+    body = client.get("/tools/psn-review", headers={"HX-Request": "true"}).text
+    assert "1 game + 1 DLC" in body
+    assert '<ul class="cgt-psn-contains"><li>Mr. Torgue&#39;s Campaign of Carnage</li></ul>' in body
 
 
 def test_a_bundle_row_lists_its_games_behind_an_igdb_pill_and_its_playstation_name_on_hover(client, db_session):
