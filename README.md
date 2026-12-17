@@ -1,73 +1,231 @@
-# completed-games-tracker-fastapi
+# Completed Games Tracker
 
-A personal game completion tracker project.
+A personal, local-first tracker for the games you own and the games you've finished.
+It pulls your libraries in from Steam and PlayStation Network, imports years of history from
+a spreadsheet, matches everything against IGDB, and gives it real cover art. It runs as a
+FastAPI web app and ships with a Tauri desktop shell.
 
-The goal is to build a local-first app for tracking backlog, in-progress, and completed games, with likely support for importing or syncing data from services such as Steam and PlayStation Network (PSN).
+![Home dashboard: completions this year, library by platform, recently completed, achievements](docs/screenshots/home.png)
 
-## Status
+## Contents
 
-Early scaffolding / planning stage.
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Stack](#stack)
+- [Getting started](#getting-started)
+- [Desktop app (Tauri)](#desktop-app-tauri)
+- [Development](#development)
+- [Project docs](#project-docs)
 
-This repository currently contains project structure and AI-assistance control files.
-The application itself is not built yet.
+## Features
 
-## Goals
+### Library
 
-- Track games by status, such as backlog, in-progress, and completed
-- Explore Steam and PSN integration for importing or syncing data
-- Build the project incrementally instead of generating a full app all at once
-- Keep the codebase understandable and maintainable
-- Use AI tooling in a controlled, reviewable way
+- One library across every platform: Steam and PSN entries, imported spreadsheet entries
+  and games you add by hand, each tagged with its platform.
+- List view, or a cover grid in vertical (portrait) or horizontal (banner) art, with size,
+  gap and borderless controls.
+- Filter by platform, games / DLC / everything, hidden entries and missing artwork. Sort A–Z
+  or by recently played. Filters can be remembered.
+- A slide-out detail pane for every entry: hero art and logo, store metadata (release date,
+  developer, genres, Metacritic), description, DLC, completion history and achievement
+  progress.
+- DLC and collections link to their parent game. Soundtracks, art books and other non-games
+  are hidden automatically, and anything you edit yourself is never overwritten by a later
+  sync.
 
-## Planned direction
+### Completions
 
-The exact architecture is not final yet.
+- Log a completion with a date (day, month or year precision), a playthrough count and notes.
+  Repeat clears are a one-click "+1".
+- Browse by this year, last year, all time or a custom range, as a list or a cover grid.
+- The Home dashboard shows completions per month against a yearly goal, library totals by
+  platform, recent completions and recent achievement unlocks.
 
-Current likely direction:
-- Python-based backend, likely FastAPI
-- polished frontend later
-- local development on macOS in VS Code
-- project-local Python `.venv` at the repo root
-- branch / pull request workflow for AI-assisted changes
+### Steam
 
-These are working assumptions, not final commitments.
+- Sign in with Steam (OpenID) and sync the owned library, DLC included.
+- Store metadata is enriched quietly in the background (descriptions, genres, release
+  dates, artwork) and refreshed when it goes stale.
+- Achievement sync, with per-game progress and rarest-earned highlights.
 
-## Repository docs
+### PlayStation Network
 
-- `AGENTS.md` — repo-wide agent behavior rules
-- `.github/copilot-instructions.md` — Copilot-specific instructions
-- `docs/agent-guides/project-map.md` — evolving repo map
-- `docs/agent-guides/build-test-verify.md` — build/test/run commands once they exist
+- Sync purchased games, trophy lists and played titles, merged into one list.
+- A review queue for whatever the sync can't place on its own. One trophy set can cover
+  several platforms (cross-buy), so you confirm which you own. Played-only titles can be
+  imported or attached to an existing entry. Media apps are queued rather than dropped.
+- Trophy sync, with platinum / gold / silver / bronze counts on the dashboard.
 
-## Working approach
+### Spreadsheet import
 
-This repo is being set up to support AI-assisted development without letting the tooling run wild.
+- Upload a historical completion log (`.xlsx`, `.xls` or `.csv`, with one tab per year as
+  exported from Google Sheets). Recognised columns: `Game`, `Platform`, `Date`,
+  `Playthroughs`, `Notes`, `Collection`.
+- Each row is matched against your library and sorted into *add to existing*, *create new*
+  or *needs review*. You preview, confirm or dismiss each one, or work through them in bulk,
+  before anything is written.
 
-General approach:
-- keep changes small
-- prefer branch + pull request workflow
-- review non-trivial changes before they land
-- protect AI control files from unapproved edits
-- avoid inventing architecture that has not been agreed on
+### Matching and artwork
 
-## Current state
+- **IGDB** (through a Twitch app's client credentials): search and link any entry, pull
+  metadata, and propose canonical names and platforms during PSN review.
+- **SteamGridDB**: pick covers, heroes and logos per game, or bulk-fill every gap in the
+  library.
+- **Match review**: synced games that look like existing manual entries are surfaced so
+  you can merge them instead of keeping duplicates.
+- An optional local artwork cache downloads images and serves them from disk (Settings →
+  Artwork).
 
-Right now, this repo is mainly:
-- scaffolding
-- documentation
-- workflow setup
-- guardrails for future AI-assisted implementation
-- minimal backend health check
+### Settings
 
-## Current backend slice
+Profile and password, light/dark theme, integration credentials, artwork cache and a
+platform manager (names, badge colours, aliases) that keeps "PS4", "PlayStation 4" and
+friends together.
 
-Current confirmed backend details:
-- app entry point: `backend/main.py`
-- run command: `python -m uvicorn backend.main:app --reload`
-- health check: `GET /health`
-- local health URL: `http://127.0.0.1:8000/health`
+## Screenshots
 
-Expected response:
+| | |
+|---|---|
+| ![Library cover grid](docs/screenshots/library-grid.jpg) | ![Library detail pane for a game](docs/screenshots/library-detail.jpg) |
+| **Library**: cover grid with filters and view controls | **Detail pane**: metadata, DLC, completions, achievements |
+| ![Completions as a cover grid](docs/screenshots/completions-grid.jpg) | ![PSN review queue](docs/screenshots/psn-review.png) |
+| **Completions**: a year of finished games | **PSN review**: confirm platforms and IGDB matches |
+| ![Spreadsheet import review](docs/screenshots/import-review.png) | ![Home dashboard in the light theme](docs/screenshots/home-light.png) |
+| **Import review**: spreadsheet rows matched to the library | **Light theme**: Nord, with Catppuccin Latte as an option |
 
-```json
-{"status":"ok"}
+The default dark theme is Catppuccin Mocha. The theme follows the OS setting until you pick
+one.
+
+## Stack
+
+| Layer | Technology |
+|---|---|
+| Backend | [FastAPI](https://fastapi.tiangolo.com/), Python 3.12 |
+| Frontend | Server-rendered [Jinja2](https://jinja.palletsprojects.com/) templates, [HTMX](https://htmx.org/), Bootstrap. No JS framework |
+| Database | SQLite via [SQLAlchemy](https://www.sqlalchemy.org/) 2.0 |
+| Migrations | [Alembic](https://alembic.sqlalchemy.org/) |
+| Desktop | [Tauri](https://tauri.app/) shell around the local backend |
+| Data sources | Steam Web API and store, PSN, IGDB, SteamGridDB |
+| Tooling | pytest, Ruff, GitHub Actions |
+
+## Getting started
+
+### Requirements
+
+- Python 3.12
+- For the desktop app: Rust (via rustup) and Node
+
+### Install
+
+```bash
+python3 -m venv .venv
+```
+
+```bash
+.venv/bin/pip install -r requirements.txt -r requirements-dev.txt
+```
+
+Always use the project-local `.venv`, never a global Python.
+
+### Run
+
+```bash
+.venv/bin/python -m uvicorn backend.main:app --reload
+```
+
+Then open <http://127.0.0.1:8000> and create an account. On startup the app runs any
+pending Alembic migrations, then starts the background workers (Steam metadata enrichment
+and artwork verification).
+
+The database is `backend/app.db` by default. Set `DATABASE_URL` to use another one.
+
+### Migrations
+
+Migrations live in `alembic/versions/` and are applied automatically on startup. To run them
+by hand, or after adding one:
+
+```bash
+.venv/bin/alembic upgrade head
+```
+
+### Connecting services
+
+Everything is configured in the app, under **Settings → Integrations**:
+
+| Service | What it needs |
+|---|---|
+| Steam | Sign in with Steam. A Web API key for the library sync. Store cookies for DLC, captured by the desktop app |
+| PlayStation Network | An NPSSO token, captured by the desktop app's PSN sign-in |
+| IGDB | A Twitch application's client ID and secret |
+| SteamGridDB | An API key |
+
+Credentials are stored per user in the local database.
+
+## Desktop app (Tauri)
+
+`desktop/` is a Tauri shell and the main way the app is used day to day. It starts the
+FastAPI backend from this checkout's `.venv` (or attaches to one already running on port
+8000) and opens the UI in a native window. It also handles the Steam and PSN sign-ins whose
+cookies a browser tab can't hand to the backend.
+
+```bash
+cd desktop && npm install
+```
+
+```bash
+cd desktop && npm run dev
+```
+
+`npm run build` produces a macOS `.app`. See [`desktop/README.md`](desktop/README.md) for
+details and [`docs/tauri-desktop-plan.md`](docs/tauri-desktop-plan.md) for the design.
+
+## Development
+
+### Tests and lint
+
+CI (`.github/workflows/ci.yml`) runs these three. Run them locally, in this order, before
+pushing:
+
+```bash
+.venv/bin/ruff check .
+```
+
+```bash
+.venv/bin/ruff format --check .
+```
+
+```bash
+.venv/bin/pytest backend/ -q
+```
+
+Tests live in `backend/test_*.py` and run against in-memory SQLite with no network access.
+
+### Layout
+
+```
+backend/          FastAPI app: models, routes (pages_*.py), integrations, importers, workers
+  main.py         entry point
+frontend/
+  templates/      Jinja2 pages and HTMX partials
+  static/         CSS (theme.css holds the palettes) and JS
+alembic/          database migrations
+desktop/          Tauri shell
+scripts/          one-off maintenance scripts
+docs/             design notes, screenshots
+```
+
+## Project docs
+
+- [`DESIGN.md`](DESIGN.md): UI design reference (palettes, components, conventions). Read it
+  before touching templates, CSS or JS.
+- [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md): workflow rules for AI-assisted
+  development.
+- [`docs/tauri-desktop-plan.md`](docs/tauri-desktop-plan.md): the desktop shell plan.
+- [GitHub issues](https://github.com/barryjj/completed-games-tracker-fastapi/issues): planned
+  work, labelled by horizon (`now`, `next`, `later`) and area.
+- [`ROADMAP.md`](ROADMAP.md): pointers to tracked issues, speculative ideas and the shipped
+  history.
+
+This is a personal project, built for one person's libraries and habits. It isn't a hosted
+service.
