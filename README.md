@@ -87,10 +87,12 @@ friends together.
 
 | | |
 |---|---|
-| ![Library cover grid](docs/screenshots/library-grid.jpg) | ![Library detail pane for a game](docs/screenshots/library-detail.jpg) |
-| **Library**: cover grid with filters and view controls | **Detail pane**: metadata, DLC, completions, achievements |
+| ![Library cover grid, collections A to Z](docs/screenshots/library-grid.jpg) | ![Library sorted by recently played](docs/screenshots/library-recent.jpg) |
+| **Library**: cover grid with filters and view controls (Collections, A–Z) | **Recently played**: the library sorted by last play time (a stretch further down the grid) |
+| ![Library detail pane for a game](docs/screenshots/library-detail.jpg) | ![This year's completions, oldest first](docs/screenshots/completions-this-year.jpg) |
+| **Detail pane**: metadata, DLC, completions, achievements | **Completions**: this year so far, oldest first |
 | ![Completions as a cover grid](docs/screenshots/completions-grid.jpg) | ![PSN review queue](docs/screenshots/psn-review.png) |
-| **Completions**: a year of finished games | **PSN review**: confirm platforms and IGDB matches |
+| **Completions**: last year's finished games | **PSN review**: confirm platforms and IGDB matches |
 | ![Spreadsheet import review](docs/screenshots/import-review.png) | ![Home dashboard in the light theme](docs/screenshots/home-light.png) |
 | **Import review**: spreadsheet rows matched to the library | **Light theme**: Nord, with Catppuccin Latte as an option |
 
