@@ -12,12 +12,16 @@
   <p class="text-secondary mb-0">
     {% if not has_snapshot %}
     <em>No PSN sync yet &mdash; run <a href="/integrations/psn">Sync PSN library</a> first.</em>
+    {# A search or platform filter is the likelier reason for an empty list
+       than an empty queue, so it is named first. #}
+    {% elif q %}
+    <em>Nothing matches &ldquo;{{ q }}&rdquo;{% if platform %} on {{ platform }}{% endif %}.</em>
     {% elif platform %}
-    <em>Nothing left to review on {{ platform }}.</em>
+    <em>Nothing to review on {{ platform }}.</em>
     {% elif kind == "played_only" %}
-    <em>Nothing to review &mdash; every played game had a purchase or trophy set behind it, or you&rsquo;ve decided them all.</em>
+    <em>Nothing to review. Games you&rsquo;ve played with no purchase behind them land here after a PSN sync.</em>
     {% else %}
-    <em>Nothing to review &mdash; every trophy set resolved to a single platform, or you&rsquo;ve decided them all.</em>
+    <em>Nothing to review. New games land here after a PSN sync.</em>
     {% endif %}
   </p>
 </div>

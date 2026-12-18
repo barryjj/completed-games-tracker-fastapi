@@ -1,5 +1,6 @@
 """PSN crawl + snapshot tests (PR 1 of #135 — no library writes yet)."""
 
+import json
 import re
 from unittest.mock import MagicMock, patch
 
@@ -2207,6 +2208,30 @@ def test_psn_review_page_empty_states(client, db_session):
     assert b"No PSN sync yet" in r.content
 
 
+def test_an_empty_review_list_says_whether_the_search_or_the_queue_is_why(client, db_session):
+    """ "Every trophy set resolved to a single platform" under a search for
+    "final fantasy" answered a question nobody asked."""
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    _seed_review(db_session, user, [{"npCommunicationId": "NPWR_EM_00", "name": "Cross", "platform": "PS3,PS4", "sources": ["titles"]}])
+    hx = {"HX-Request": "true"}
+
+    def says(**params):
+        return client.get("/tools/psn-review", params={"kind": "cross_play", **params}, headers=hx).text
+
+    assert "Nothing matches &ldquo;final fantasy&rdquo;." in says(q="final fantasy")
+    assert "Nothing matches &ldquo;final fantasy&rdquo; on PS4." in says(q="final fantasy", platform="PS4")
+    assert "resolved to a single platform" not in says(q="final fantasy")
+
+    psn.confirm_entry_decision(db_session, user, "NPWR_EM_00", ["PS4"])
+    assert "Nothing to review. New games land here after a PSN sync." in says()
+    assert (
+        "Games you&rsquo;ve played with no purchase behind them"
+        in client.get("/tools/psn-review", params={"kind": "played_only"}, headers=hx).text
+    )
+
+
 def test_tools_shows_the_psn_review_card(client, db_session, monkeypatch, tmp_path):
     _seed_platforms(db_session)
     token = _signup_and_login(client)
@@ -4106,9 +4131,84 @@ def test_confirm_reports_when_siblings_need_re_rendering(db_session):
         for i in range(2)
     ]
     _seed_review(db_session, user, merged)
-    assert psn.confirm_entry_decision(db_session, user, "NPWR_ST0_00", ["PS4"])["siblings_stale"] is True
+    first = psn.confirm_entry_decision(db_session, user, "NPWR_ST0_00", ["PS4"])
+    # Named by row key, so the list refreshes that row in place.
+    assert first["siblings_stale"] is True and first["stale_keys"] == ["NPWR_ST1_00"]
     # Nothing left to go stale once the sibling is decided too.
-    assert psn.confirm_entry_decision(db_session, user, "NPWR_ST1_00", ["PS3"])["siblings_stale"] is False
+    last = psn.confirm_entry_decision(db_session, user, "NPWR_ST1_00", ["PS3"])
+    assert last["siblings_stale"] is False and last["stale_keys"] == []
+
+
+def test_a_confirm_names_the_sibling_rows_and_they_can_be_fetched_alone(client, db_session):
+    """The list swaps just the stale sibling in place; re-rendering the whole
+    queue threw you back to page one mid-batch."""
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    merged = [
+        {
+            "npCommunicationId": f"NPWR_SW{i}_00",
+            "name": "Twinned",
+            "displayName": "Twinned",
+            "normalizedName": psn._normalized_name("Twinned"),
+            "platform": "PS3,PS4",
+            "sources": ["titles"],
+        }
+        for i in range(2)
+    ]
+    _seed_review(db_session, user, merged)
+
+    r = client.post("/tools/psn-review/NPWR_SW0_00/confirm", data={"platforms": ["PS4"]})
+    assert r.status_code == 200
+    assert json.loads(r.headers["HX-Trigger-After-Settle"]) == {"cgt:psnSiblingsStale": {"keys": ["NPWR_SW1_00"]}}
+
+    rows = client.get("/tools/psn-review/rows", params={"key": ["NPWR_SW1_00"]}, headers={"HX-Request": "true"})
+    assert rows.status_code == 200
+    assert rows.text.count('id="psn-row-') == 1 and 'id="psn-row-NPWR_SW1_00"' in rows.text
+    # A decided key comes back as nothing, which sends the client to a full re-render.
+    gone = client.get("/tools/psn-review/rows", params={"key": ["NPWR_SW0_00"]}, headers={"HX-Request": "true"})
+    assert 'id="psn-row-' not in gone.text
+
+
+def test_the_next_batch_starts_after_the_last_row_on_screen(client, db_session, monkeypatch):
+    """Confirming rows shrinks the queue under the list; fetched by position,
+    the next batch skipped as many rows as had been confirmed."""
+    from backend import pages_match_review
+
+    monkeypatch.setattr(pages_match_review, "_LIST_PAGE_SIZE", 2)
+    _seed_platforms(db_session)
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    names = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"]
+    merged = [
+        {
+            "npCommunicationId": f"NPWR_P{i}_00",
+            "name": n,
+            "displayName": n,
+            "normalizedName": psn._normalized_name(n),
+            "platform": "PS3,PS4",
+            "sources": ["titles"],
+        }
+        for i, n in enumerate(names)
+    ]
+    _seed_review(db_session, user, merged)
+
+    def shown(resp):
+        return re.findall(r'id="psn-row-(NPWR_P\d_00)"', resp.text)
+
+    # Alpha and Bravo were on screen and Alpha was confirmed: by position,
+    # page 2 is now Delta/Echo and Charlie is never shown.
+    psn.confirm_entry_decision(db_session, user, "NPWR_P0_00", ["PS4"])
+    hx = {"HX-Request": "true"}
+    assert shown(client.get("/tools/psn-review/more", params={"page": 2, "sort": "name"}, headers=hx)) == ["NPWR_P3_00", "NPWR_P4_00"]
+    nxt = client.get("/tools/psn-review/more", params={"page": 2, "sort": "name", "after": "NPWR_P1_00"}, headers=hx)
+    assert shown(nxt) == ["NPWR_P2_00", "NPWR_P3_00"] and "psn-scroll-sentinel" in nxt.text
+    # The batch above the first row on screen ends just before it.
+    prev = client.get("/tools/psn-review/more", params={"page": 2, "sort": "name", "dir": "prev", "before": "NPWR_P4_00"}, headers=hx)
+    assert shown(prev) == ["NPWR_P2_00", "NPWR_P3_00"] and "psn-scroll-prev" in prev.text
+    # The last batch carries no sentinel.
+    last = client.get("/tools/psn-review/more", params={"page": 3, "sort": "name", "after": "NPWR_P3_00"}, headers=hx)
+    assert shown(last) == ["NPWR_P4_00", "NPWR_P5_00"] and "psn-scroll-sentinel" not in last.text
 
 
 def test_attach_search_is_scoped_to_playstation_and_ranked(client, db_session):
@@ -7869,6 +7969,44 @@ def test_a_leading_brand_is_dropped_only_when_it_is_the_one_difference():
         m = psn._BRAND_PREFIX_RE.match(name)
         assert m and name[m.end() :] == rest, name
     assert psn._BRAND_PREFIX_RE.match("Disneyland Adventures") is None
+
+
+def test_a_former_title_igdb_records_matches_and_proposes_the_current_name():
+    """IGDB renamed "Fall Guys: Ultimate Knockout" to "Fall Guys" and keeps the
+    old name as an alternative; Sony still sells it under the old one."""
+    alt_names = ["Fall Guys: Ultimate Knockout", "糖豆人"]
+    fall_guys = {"id": 7, "name": "Fall Guys", "platform_ids": [48], "game_type": 0, "alt_names": alt_names}
+    got = psn.build_proposal("Fall Guys: Ultimate Knockout", ["PS4"], [48], lambda t, i: [fall_guys])
+    assert got and got["proposed_igdb_id"] == 7 and got["proposed_title"] == "Fall Guys" and got["exact"]
+    # Without the alternative the shorter name is still refused, as before.
+    plain = {k: v for k, v in fall_guys.items() if k != "alt_names"}
+    assert psn.build_proposal("Fall Guys: Ultimate Knockout", ["PS4"], [48], lambda t, i: [plain]) is None
+    # A game matching under its real name beats another game's alias, in
+    # either order.
+    real = {"id": 1, "name": "Batman", "platform_ids": [9], "game_type": 0}
+    alias = {"id": 2, "name": "Batman: Arkham Asylum", "platform_ids": [9], "game_type": 0, "alt_names": ["Batman"]}
+    for hits in ([alias, real], [real, alias]):
+        assert psn.build_proposal("Batman", ["PS3"], [9], lambda t, i, h=hits: h)["proposed_igdb_id"] == 1
+
+
+def test_the_psn_search_asks_igdb_for_alternative_names(monkeypatch):
+    from backend import igdb
+
+    sent = []
+
+    class _Resp:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            alias = {"id": 1, "name": "Fall Guys: Ultimate Knockout"}
+            return [{"id": 7, "name": "Fall Guys", "platforms": [48], "alternative_names": [alias]}]
+
+    monkeypatch.setattr(igdb, "get_token", lambda *a: "t")
+    monkeypatch.setattr(igdb.httpx, "post", lambda url, **k: sent.append(k["content"]) or _Resp())
+    hits = psn._igdb_search_adapter("cid", "sec")("Fall Guys: Ultimate Knockout", [48])
+    assert "alternative_names.name" in sent[0]
+    assert hits[0]["alt_names"] == ["Fall Guys: Ultimate Knockout"]
 
 
 def test_the_psn_search_leaves_out_dlc_types_and_can_page(monkeypatch):

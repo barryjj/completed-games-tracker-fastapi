@@ -227,7 +227,8 @@ def search_games_on_platforms(
         f'search "{query}"; '
         f"fields id, name, slug, platforms, first_release_date, game_type, "
         f"version_parent.name, version_parent.slug, version_parent.first_release_date, "
-        f"parent_game.name, parent_game.slug, parent_game.first_release_date, parent_game.game_type; "
+        f"parent_game.name, parent_game.slug, parent_game.first_release_date, parent_game.game_type, "
+        f"alternative_names.name; "
         f"where {where}; "
         f"limit {limit};" + (f" offset {int(offset)};" if offset else "")
     )
@@ -274,6 +275,11 @@ def search_games_on_platforms(
                 # returned now and classified by the caller.
                 "version_parent": g.get("version_parent"),
                 "parent_game": g.get("parent_game"),
+                # Other names IGDB records for this game -- a former title
+                # ("Fall Guys: Ultimate Knockout" before it went free to play),
+                # a regional one. IGDB's own assertion of identity, which is
+                # what lets a store name match a game renamed since.
+                "alt_names": [a["name"] for a in (g.get("alternative_names") or []) if isinstance(a, dict) and a.get("name")],
             }
         )
     return out

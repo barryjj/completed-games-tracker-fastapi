@@ -509,6 +509,27 @@ async def psn_review_reopen(
     )
 
 
+@router.get("/tools/psn-review/rows")
+def psn_review_rows(
+    request: Request,
+    key: list[str] = Query(default=[]),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_web_user),
+):
+    """Just these rows, freshly built -- the in-place refresh after a confirm
+    changed what a sibling set may claim. The client swaps each over the row
+    with the same id; a key missing from the answer tells it to re-render the
+    queue instead."""
+    from . import psn
+
+    rows = psn.import_review_rows(db, current_user.id, only_keys=key) if key else []
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/_psn_review_rows.html",
+        context={"rows": rows, "current_user": current_user},
+    )
+
+
 @router.get("/tools/psn-review/more")
 def psn_review_more(
     request: Request,
@@ -517,6 +538,8 @@ def psn_review_more(
     q: str = Query(""),
     sort: str = Query("name"),
     dir: str = Query("next"),
+    after: str = Query(""),
+    before: str = Query(""),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
@@ -540,8 +563,21 @@ def psn_review_more(
         index_rows = [i for i in index_rows if needle in (i["name"] or "").casefold()]
     index_rows = _sort_index_rows(index_rows, sort)
 
+    # Anchored to the rows on screen when the client names them: the row after
+    # the last one shown, or the rows before the first. By position alone, every
+    # row decided since the list loaded shifted the rest up, so "page 2" began
+    # that many rows too far down and they were never shown. The position stays
+    # as the fallback for a key that has since left the queue.
+    all_keys = [i["key"] for i in index_rows]
     start = (page - 1) * _LIST_PAGE_SIZE
-    keys = [i["key"] for i in index_rows[start : start + _LIST_PAGE_SIZE]]
+    end = start + _LIST_PAGE_SIZE
+    if dir != "prev" and after in all_keys:
+        start = all_keys.index(after) + 1
+        end = start + _LIST_PAGE_SIZE
+    elif dir == "prev" and before in all_keys:
+        end = all_keys.index(before)
+        start = max(0, end - _LIST_PAGE_SIZE)
+    keys = all_keys[start:end]
     built = {r["key"]: r for r in psn.import_review_rows(db, current_user.id, only_keys=keys)}
     rows = [built[k] for k in keys if k in built]
     return templates.TemplateResponse(
@@ -551,10 +587,8 @@ def psn_review_more(
             "rows": rows,
             "page": page,
             "current_user": current_user,
-            "next_page_url": (
-                _psn_more_url(page + 1, platform, q, sort) if dir != "prev" and start + _LIST_PAGE_SIZE < len(index_rows) else None
-            ),
-            "prev_page_url": _psn_more_url(page - 1, platform, q, sort, "prev") if dir == "prev" and page > 1 else None,
+            "next_page_url": (_psn_more_url(page + 1, platform, q, sort) if dir != "prev" and end < len(all_keys) else None),
+            "prev_page_url": _psn_more_url(page - 1, platform, q, sort, "prev") if dir == "prev" and page > 1 and start > 0 else None,
         },
     )
 
@@ -674,9 +708,14 @@ async def psn_review_confirm(
             "HX-Retarget": f"#psn-row-{key}",
             "HX-Reswap": "outerHTML",
             # A sibling set for the same title is already on screen offering
-            # platforms this row just claimed. Re-render the queue rather than
-            # leave it stale.
-            **({"HX-Trigger-After-Settle": "cgt:psnSiblingsStale"} if result.get("siblings_stale") else {}),
+            # platforms this row just claimed. Named by key, so the list swaps
+            # just those rows where they sit; re-rendering the whole queue
+            # threw you back up the list mid-batch.
+            **(
+                {"HX-Trigger-After-Settle": _json.dumps({"cgt:psnSiblingsStale": {"keys": result["stale_keys"]}})}
+                if result.get("stale_keys")
+                else {}
+            ),
         },
     )
 

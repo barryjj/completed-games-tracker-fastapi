@@ -625,10 +625,60 @@ document.addEventListener('htmx:afterSettle', function(e) {
 });
 
 
+// The next batch starts after the last row on screen, the batch above ends
+// before the first -- by key, at the moment the sentinel fires. Asked for by
+// position, every row confirmed since the list loaded moved the rest up and
+// that many rows were skipped. Rows hidden by a click in flight are left out:
+// they're on their way out of the queue.
+document.addEventListener('htmx:configRequest', function(e) {
+  var elt = e.detail.elt;
+  if (!elt || (elt.id !== 'psn-scroll-sentinel' && elt.id !== 'psn-scroll-prev')) return;
+  var rows = Array.prototype.filter.call(
+    document.querySelectorAll('#psn-review-table tbody tr[id^="psn-row-"]'),
+    function(tr) { return !tr.hidden; });
+  if (!rows.length) return;
+  if (elt.id === 'psn-scroll-sentinel') e.detail.parameters.after = rows[rows.length - 1].id.slice('psn-row-'.length);
+  else e.detail.parameters.before = rows[0].id.slice('psn-row-'.length);
+});
+
+
 // Confirming one set changes what its siblings may claim, and they're already
-// rendered — re-render the queue so their options reflect it.
-document.body.addEventListener('cgt:psnSiblingsStale', function() {
-  htmx.trigger('#psn-review-filters', 'submit');
+// rendered. In the list, just those rows are fetched again and swapped where
+// they sit: re-rendering the whole queue put you back at page one, which in a
+// long batch read as the list jumping out from under you. Anything the swap
+// can't account for -- card view, a bulk confirm putting rows back, a key that
+// didn't come back -- falls back to re-rendering the queue.
+document.body.addEventListener('cgt:psnSiblingsStale', function(e) {
+  var rerender = function() { htmx.trigger('#psn-review-filters', 'submit'); };
+  var keys = (e.detail && e.detail.keys) || [];
+  if (!document.getElementById('psn-review-table') || !keys.length) { rerender(); return; }
+  // Rows not loaded yet are built fresh when you scroll to them.
+  var shown = keys.filter(function(k) { return document.getElementById('psn-row-' + k); });
+  if (!shown.length) return;
+  var qs = shown.map(function(k) { return 'key=' + encodeURIComponent(k); }).join('&');
+  fetch('/tools/psn-review/rows?' + qs, {headers: {'HX-Request': 'true'}, cache: 'no-store'})
+    .then(function(r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
+    .then(function(html) {
+      var tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      var fresh = {};
+      tpl.content.querySelectorAll('tr[id^="psn-row-"]').forEach(function(tr) { fresh[tr.id] = tr; });
+      if (shown.some(function(k) { return !fresh['psn-row-' + k]; })) { rerender(); return; }
+      shown.forEach(function(k) {
+        var old = document.getElementById('psn-row-' + k);
+        var row = fresh['psn-row-' + k];
+        if (!old) return;
+        // The window prunes and re-fetches by page; the new row is still the
+        // old row's page.
+        row.dataset.page = old.dataset.page;
+        old.replaceWith(row);
+        htmx.process(row);
+      });
+      if (typeof psnApplyDrafts === 'function') psnApplyDrafts();
+      // A swapped row comes back unticked; keep the bulk count honest.
+      if (typeof psnBulkSync === 'function') psnBulkSync();
+    })
+    .catch(rerender);
 });
 
 document.addEventListener('htmx:afterSwap', function(e) {

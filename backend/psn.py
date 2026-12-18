@@ -3490,21 +3490,32 @@ def confirm_entry_decision(
 
     # Sibling sets for the same title are already rendered, and their platform
     # options just changed — what this row claimed is no longer free. The caller
-    # refreshes the queue rather than leaving stale cards offering platforms
-    # that are now spoken for.
+    # refreshes those rows rather than leaving them offering platforms that are
+    # now spoken for -- by key, so the list can swap them where they sit
+    # instead of re-rendering the whole queue and losing your place.
     name = ((cand.raw_data or {}).get("normalizedName") or "").strip()
-    stale = bool(name) and any(
-        (c.raw_data or {}).get("normalizedName") == name
-        for c in db.query(models.PsnReviewCandidate)
-        .filter(
-            models.PsnReviewCandidate.user_id == user.id,
-            models.PsnReviewCandidate.kind == "cross_play",
-            models.PsnReviewCandidate.status == "pending",
+    stale_keys: list[str] = []
+    if name:
+        pending = (
+            db.query(models.PsnReviewCandidate)
+            .filter(
+                models.PsnReviewCandidate.user_id == user.id,
+                models.PsnReviewCandidate.kind.in_(_QUEUE_KINDS),
+                models.PsnReviewCandidate.status == "pending",
+            )
+            .all()
         )
-        .all()
-    )
+        siblings = {c.external_id for c in pending if c.kind == "cross_play" and (c.raw_data or {}).get("normalizedName") == name}
+        if siblings:
+            stale_keys = [g["key"] for g in group_review_candidates(pending) if any(m.external_id in siblings for m in g["members"])]
     shown = proposer.proposed_title if accepted else cand.title
-    return {"name": typed or shown, "created": created, "platforms": chosen, "siblings_stale": stale}
+    return {
+        "name": typed or shown,
+        "created": created,
+        "platforms": chosen,
+        "siblings_stale": bool(stale_keys),
+        "stale_keys": stale_keys,
+    }
 
 
 # Review-row art column -> the library's artwork type for it.
@@ -4126,6 +4137,28 @@ def build_proposal(
                             _hit_meta(hit),
                         )
                     continue
+                # One of our names is a name IGDB records for this game -- a
+                # former title, usually. "Fall Guys: Ultimate Knockout" is that
+                # for "Fall Guys", and the same-game gate below refuses a hit
+                # shorter than the term, so this is the only way it matches.
+                # IGDB asserting it, not a fuzzy guess, so it counts as exact
+                # -- but ranks below any hit matching under its real name, so
+                # a sparse name can't be claimed by some other game's alias.
+                alt_names = {titles.normalize_for_match(a) for a in hit.get("alt_names") or []}
+                if alt_names & ours_variants and not _refused(hit.get("game_type")):
+                    usable += 1
+                    if exact_best is None:
+                        exact_best = (
+                            2,
+                            hit.get("id"),
+                            hit_ids,
+                            term,
+                            name,
+                            hit.get("collapsed_from"),
+                            hit.get("collapsed_from_id"),
+                            _hit_meta(hit),
+                        )
+                    continue
                 if not _is_same_game(term, matched_as):
                     continue
                 gtype = hit.get("game_type")
@@ -4289,6 +4322,8 @@ def _igdb_search_adapter(client_id: str, client_secret: str):
                 "released": r.get("released"),
                 # Same lesson again: the review card links out by slug.
                 "slug": r.get("slug"),
+                # And again: build_proposal's alternative-name match reads it.
+                "alt_names": r.get("alt_names") or [],
             }
             for r in rows
         ]
@@ -4466,7 +4501,9 @@ _PROPOSAL_VERSION = 4
 # the search profile, bundle purchases and the brand retry (#235) can only turn
 # a "no match" into a match, so only those rows are looked up again -- once,
 # stamped with this.
-_SEARCH_PROFILE = 1
+# 2: IGDB's alternative names count as an exact match (Fall Guys, renamed from
+#    "Fall Guys: Ultimate Knockout" when it went free to play).
+_SEARCH_PROFILE = 2
 
 
 def fill_review_proposals(db: Session, user: models.User, progress_callback=None, store_sleep: float = 1.0) -> dict:
