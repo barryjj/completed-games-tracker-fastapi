@@ -131,7 +131,9 @@ def _store_progress(release: models.GameRelease, progress: dict, *, private: boo
     gate compares against); None carries the last verdict forward; False
     clears it -- the call answered."""
     raw = dict(release.raw_data or {})
-    kept = raw.get(_PROGRESS_KEY) if isinstance(raw.get(_PROGRESS_KEY), dict) else {}
+    kept = raw.get(_PROGRESS_KEY)
+    if not isinstance(kept, dict):
+        kept = {}
     entry = {**progress, "fetched_at": datetime.datetime.now(datetime.UTC).isoformat()}
     if private is None:
         private = bool(kept.get("private", False))
@@ -215,7 +217,7 @@ def _earned_current(db: Session, user_id: int, entry: models.UserLibraryEntry) -
     played. Progress only moves while playing, and the games sync refreshes
     last_played_at every run, so this is the same gate as PSN's last-earned
     stamp."""
-    fetched = achievements.unlocks_fetched_at(db, user_id, "steam", entry.release.external_id)
+    fetched = achievements.unlocks_fetched_at(db, user_id, "steam", _appid(entry.release))
     if fetched is None:
         return False
     played = entry.last_played_at
@@ -230,7 +232,7 @@ def _record_set(db: Session, user_id: int, entry: models.UserLibraryEntry, *, ea
         db,
         user_id,
         "steam",
-        entry.release.external_id,
+        _appid(entry.release),
         title=entry.title,
         platform="Steam",
         earned=earned,
@@ -281,6 +283,12 @@ def _fetch_player(api_key: str, steam_id64: str, appid: str) -> list[dict]:
     return ((resp.json() or {}).get("playerstats") or {}).get("achievements") or []
 
 
+def _appid(release: models.GameRelease) -> str:
+    """A Steam release's appid. Always set for a Steam release -- the column
+    is nullable only for manual entries, which never reach this module."""
+    return release.external_id or ""
+
+
 def _definitions_for(db: Session, appid: str) -> dict[str, models.AchievementDefinition]:
     return {d.external_id: d for d in db.query(models.AchievementDefinition).filter_by(source="steam", set_id=appid).all()}
 
@@ -291,7 +299,7 @@ def _store_definitions(
     """Upsert the set's definitions and stamp the release with what was
     read; returns them by apiname. Rows Steam no longer lists are left
     alone, as with PSN -- sets grow, they do not retract."""
-    appid = release.external_id
+    appid = _appid(release)
     existing = _definitions_for(db, appid)
     now = datetime.datetime.now(datetime.UTC)
     for i, a in enumerate(schema):
@@ -386,7 +394,7 @@ def sync_achievements(db: Session, user: models.User, progress_callback=None, sl
     progress: dict[str, dict] = {}
     token = _access_token(db, user)
     if token:
-        appids = [e.release.external_id for e in entries]
+        appids = [_appid(e.release) for e in entries]
         for start in range(0, len(appids), _PROGRESS_BATCH):
             chunk = appids[start : start + _PROGRESS_BATCH]
             try:
@@ -397,7 +405,7 @@ def sync_achievements(db: Session, user: models.User, progress_callback=None, sl
                 break
             time.sleep(sleep)
         for e in entries:
-            known = progress.get(e.release.external_id)
+            known = progress.get(_appid(e.release))
             if known is not None:
                 _store_progress(e.release, known)
                 # As the account, so private games are counted too; this is
@@ -410,7 +418,7 @@ def sync_achievements(db: Session, user: models.User, progress_callback=None, sl
     forbidden_run = 0
     for i, entry in enumerate(entries):
         release = entry.release
-        appid = release.external_id
+        appid = _appid(release)
         out["checked"] += 1
         if progress_callback:
             progress_callback(i, len(entries), entry.title)

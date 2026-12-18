@@ -2,3 +2,4 @@
 #   .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
 # Production runtime deps live in requirements.txt.
 ruff==0.15.14
+pyright==1.1.414

@@ -47,7 +47,7 @@ for _i, _names in enumerate(
         _MONTH_MAP[_n] = _i
 
 
-def _parse_date(raw: str | None, tab_year: int | None) -> tuple[datetime.date | None, str | None]:
+def _parse_date(raw: str | datetime.date | None, tab_year: int | None) -> tuple[datetime.date | None, str | None]:
     """Normalise a raw date string to a (date, precision) pair.
 
     precision is 'day' | 'month' | 'year', reflecting what was actually
@@ -76,10 +76,13 @@ def _parse_date(raw: str | None, tab_year: int | None) -> tuple[datetime.date | 
             return datetime.date(tab_year, 1, 1), "year"
         return None, None
 
-    # openpyxl may hand us a datetime object for formatted cells
-    if isinstance(raw, (datetime.date, datetime.datetime)):
-        d = raw if isinstance(raw, datetime.date) else raw.date()
-        return d, "day"
+    # openpyxl may hand us a datetime object for formatted cells. datetime is
+    # checked first: it is a date subclass, so the other order passed a
+    # datetime through unconverted.
+    if isinstance(raw, datetime.datetime):
+        return raw.date(), "day"
+    if isinstance(raw, datetime.date):
+        return raw, "day"
 
     # ISO date: 2026-01-01, optionally with a trailing " HH:MM:SS" — the
     # latter shows up when re-parsing ImportRow.raw_date, which stores
@@ -123,7 +126,7 @@ def _parse_date(raw: str | None, tab_year: int | None) -> tuple[datetime.date | 
     return None, None
 
 
-def _parse_playthroughs(raw: str | None) -> str | None:
+def _parse_playthroughs(raw: str | datetime.date | None) -> str | None:
     """Normalise playthroughs: strip '+', return as string or None."""
     if raw is None:
         return None
@@ -160,8 +163,9 @@ def _col_map(header_row: list) -> dict[str, int]:
     return mapping
 
 
-def _cell(row: tuple, col_map: dict, *keys: str) -> str | None:
-    """Get the first matching key from a row, return stripped string or None."""
+def _cell(row: tuple, col_map: dict, *keys: str) -> str | datetime.date | None:
+    """Get the first matching key from a row: a stripped string, a date as the
+    sheet stored it (date or datetime), or None."""
     for k in keys:
         idx = col_map.get(k)
         if idx is not None and idx < len(row):
@@ -173,6 +177,13 @@ def _cell(row: tuple, col_map: dict, *keys: str) -> str | None:
                 continue
             return v if isinstance(v, (datetime.date, datetime.datetime)) else str(v).strip()
     return None
+
+
+def _text(row: tuple, col_map: dict, *keys: str) -> str | None:
+    """_cell for the text columns (title, platform, notes, collection): a
+    date typed into one of them comes back as its text, not a date object."""
+    v = _cell(row, col_map, *keys)
+    return v if v is None or isinstance(v, str) else str(v)
 
 
 _NUMERAL_RE = re.compile(r"^(?:\d+|[ivxlcdm]+)$")
@@ -1117,16 +1128,16 @@ def _parse_sheet(
             result.skipped_rows += 1
             continue
 
-        raw_title = _cell(row, cols, "game", "title")
+        raw_title = _text(row, cols, "game", "title")
         if not raw_title:
             result.skipped_rows += 1
             continue
 
-        raw_platform = _cell(row, cols, "platform") or ""
+        raw_platform = _text(row, cols, "platform") or ""
         raw_date = _cell(row, cols, "date")
         raw_playthroughs = _cell(row, cols, "playthroughs", "times completed")
-        raw_notes = _cell(row, cols, "notes")
-        raw_collection = _cell(row, cols, "collection")
+        raw_notes = _text(row, cols, "notes")
+        raw_collection = _text(row, cols, "collection")
 
         position += 1
         row_number = position
@@ -1224,17 +1235,17 @@ def inspect_upload(file_bytes: bytes, filename: str, db: Session, samples: int =
         # pre-numbered empty row waiting to be filled in -- the real file has 20
         # of them -- but "52 rows" with no further explanation invites you to
         # wonder where the other 20 went, so both numbers are reported.
-        importable = [r for r in data if (_cell(r, cols, "game", "title") or "").strip()]
+        importable = [r for r in data if (_text(r, cols, "game", "title") or "").strip()]
         preview = []
         for row in importable[:samples]:
             raw_date = _cell(row, cols, "date")
             raw_playthroughs = _cell(row, cols, "playthroughs", "times completed")
             completed, precision = _parse_date(raw_date, year)
-            raw_platform = _cell(row, cols, "platform") or ""
+            raw_platform = _text(row, cols, "platform") or ""
             platform_str = re.split(r"[·|/]", raw_platform)[0].strip() if raw_platform else ""
             preview.append(
                 {
-                    "title": _cell(row, cols, "game", "title"),
+                    "title": _text(row, cols, "game", "title"),
                     "platform": raw_platform,
                     # The resolved row, so the preview can show the same badge
                     # the review list shows rather than a bare word. None means
@@ -1249,7 +1260,7 @@ def inspect_upload(file_bytes: bytes, filename: str, db: Session, samples: int =
                     # rather than repeating "from 2+" on every affected row.
                     "playthroughs_coerced": bool(raw_playthroughs) and str(raw_playthroughs) != str(_parse_playthroughs(raw_playthroughs)),
                     "date_vague": bool(precision) and precision != "day",
-                    "collection": _cell(row, cols, "collection"),
+                    "collection": _text(row, cols, "collection"),
                 }
             )
         # The rows whose date cannot supply a year on its own, scanned across
@@ -1261,7 +1272,7 @@ def inspect_upload(file_bytes: bytes, filename: str, db: Session, samples: int =
             raw_date = _cell(r, cols, "date")
             if _parse_date(raw_date, None)[0] is not None:
                 continue
-            title = _cell(r, cols, "game", "title")
+            title = _text(r, cols, "game", "title")
             if not raw_date:
                 undated.append(title)
             elif _parse_date(raw_date, year or 2000)[0] is not None:

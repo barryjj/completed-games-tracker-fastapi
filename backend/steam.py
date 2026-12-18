@@ -350,7 +350,7 @@ def _import_dlc(db: Session, user: models.User, dlc_appids: set[int], app_names:
     Does NOT commit.
     """
     # Bulk-load all existing Steam releases (avoids N+1 queries for 8k+ DLC)
-    existing_releases: dict[str, models.GameRelease] = {
+    existing_releases: dict[str | None, models.GameRelease] = {
         r.external_id: r
         for r in db.query(models.GameRelease)
         .options(joinedload(models.GameRelease.game))
@@ -842,6 +842,9 @@ def enrich_next_batch(db: Session, batch_size: int = 5) -> int:
     now = datetime.datetime.now(datetime.UTC)
 
     for release in entries:
+        # A Steam release always has its appid; nullable only for manual ones.
+        if not release.external_id:
+            continue
         try:
             details = _fetch_appdetails(int(release.external_id))
         except httpx.HTTPStatusError as e:
@@ -1132,6 +1135,8 @@ def sync_dlc_flags(db: Session, user: models.User) -> dict:
     for release in releases_to_check:
         if (release.raw_data or {}).get("appdetails_type"):
             checked += 1
+            continue
+        if not release.external_id:
             continue
 
         try:

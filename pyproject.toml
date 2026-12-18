@@ -1,3 +1,17 @@
+[tool.pyright]
+# Read by VS Code's Pylance and by the pyright CI step alike. "standard"
+# catches real mistakes (wrong attribute, possible None, bad argument) without
+# strict mode's demand that every JSON dict be spelled out; this overrides a
+# user-level "strict" setting for this repo only. Strict, if ever, goes file by
+# file, never as one sweep. Test files switch off reportOptionalSubscript and
+# reportOptionalMemberAccess in a pragma on their first line: a test using the
+# row it just fetched fails loudly if the row isn't there, which is the point.
+typeCheckingMode = "standard"
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
+include = ["backend"]
+
 [tool.ruff]
 # Match the Python version targeted by the rest of the project.
 target-version = "py312"

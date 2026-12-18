@@ -11,6 +11,8 @@ import html as _html
 import logging
 import os
 import re
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import unquote
 
 from fastapi import Depends, Request
@@ -834,7 +836,7 @@ def _import_dismissed_count(db: Session, user_id: int) -> int:
 
 
 def _import_tab_counts(db: Session, user_id: int) -> dict[str, int]:
-    counts = dict.fromkeys(_IMPORT_TABS, 0)
+    counts: dict[str, int] = dict.fromkeys(_IMPORT_TABS, 0)
     rows = (
         db.query(models.ImportCandidate.proposed_action, func.count())
         .filter(models.ImportCandidate.user_id == user_id, models.ImportCandidate.status == "pending")
@@ -852,7 +854,7 @@ def _import_tab_counts(db: Session, user_id: int) -> dict[str, int]:
 VIEW_MODES = {"list", "grid_v", "grid_h"}
 
 
-def remembered_filters(request: Request, prefix: str, fields: dict[str, object]) -> dict[str, object]:
+def remembered_filters(request: Request, prefix: str, fields: Mapping[str, Any]) -> dict[str, Any]:
     """Fill filter values from cookies when the user opted in (#189).
 
     Opt-in: nothing is remembered unless `cgt-<prefix>-remember` is "1", which
@@ -874,9 +876,9 @@ def remembered_filters(request: Request, prefix: str, fields: dict[str, object])
     unquoted here.
     """
     if request.cookies.get(f"cgt-{prefix}-remember") != "1":
-        return fields
+        return dict(fields)
     qp = request.query_params
-    out: dict[str, object] = {}
+    out: dict[str, Any] = {}
     for name, current in fields.items():
         if name in qp:
             out[name] = current

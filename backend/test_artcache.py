@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false, reportOptionalMemberAccess=false
 """The local artwork cache (#142): download, shrink, serve, fall back."""
 
 import io
@@ -63,7 +64,7 @@ def test_a_still_png_is_stored_as_smaller_webp_and_served_locally(cache_dir):
     assert res["stored"] < res["original"] == len(png)
     name = artcache.local_name(COVER)
     assert name == artcache.key_for(COVER) + ".webp"
-    assert artcache.serve(COVER) == "/artwork/" + name
+    assert artcache.serve(COVER) == f"/artwork/{name}"
     assert Image.open(cache_dir / name).format == "WEBP"
     # Never a half-written file left behind.
     assert not [p for p in os.listdir(cache_dir) if p.endswith(".part")]
@@ -108,9 +109,9 @@ def test_gone_and_non_image_urls_are_marked_but_network_trouble_is_retried(cache
     # A marked URL is shown remote and not queued again on every render.
     queued = []
     artcache.AUTO_DOWNLOAD = True
+    orig = artcache._queue.put
     try:
-        orig = artcache._queue.put
-        artcache._queue.put = queued.append  # don't start real downloads
+        artcache._queue.put = queued.append  # pyright: ignore[reportAttributeAccessIssue] -- don't start real downloads
         artcache._worker = type("W", (), {"is_alive": lambda self: True})()
         assert artcache.serve(gone) == gone
         assert artcache.serve(busy) == busy
@@ -129,7 +130,7 @@ def test_files_from_another_process_are_noticed(cache_dir, monkeypatch):
     name = artcache.key_for(COVER) + ".jpg"
     (cache_dir / name).write_bytes(_jpeg())
     monkeypatch.setattr(artcache, "_RECHECK_SECONDS", 0.0)
-    assert artcache.serve(COVER) == "/artwork/" + name
+    assert artcache.serve(COVER) == f"/artwork/{name}"
 
 
 def test_only_web_urls_are_cached(cache_dir):
@@ -171,7 +172,7 @@ def test_covers_switch_to_the_local_copy_once_cached(db_session, cache_dir):
     entry = _entry_with_cover(db_session, COVER)
     assert _grid_cover_url(entry, "grid_v") == COVER
     artcache.download(COVER, _client({COVER: (200, _png())}))
-    assert _grid_cover_url(entry, "grid_v") == "/artwork/" + artcache.local_name(COVER)
+    assert _grid_cover_url(entry, "grid_v") == f"/artwork/{artcache.local_name(COVER)}"
 
 
 def test_one_off_script_collects_each_shown_url_once_covers_first(tmp_path):
@@ -191,7 +192,7 @@ def test_one_off_script_collects_each_shown_url_once_covers_first(tmp_path):
     con.close()
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
     try:
-        import cache_artwork
+        import cache_artwork  # pyright: ignore[reportMissingImports] -- scripts/, put on sys.path above
     finally:
         sys.path.pop(0)
     assert cache_artwork.collect(str(db), None) == ["https://x/cover.jpg", "https://x/both.png", "https://x/logo.png"]
@@ -235,7 +236,7 @@ def test_large_only_skips_small_files_and_keeps_big_ones(cache_dir):
     artcache.AUTO_DOWNLOAD = True
     orig = artcache._queue.put
     try:
-        artcache._queue.put = queued.append
+        artcache._queue.put = queued.append  # pyright: ignore[reportAttributeAccessIssue]
         artcache._worker = type("W", (), {"is_alive": lambda self: True})()
         assert artcache.serve(small_url) == small_url
         assert queued == []

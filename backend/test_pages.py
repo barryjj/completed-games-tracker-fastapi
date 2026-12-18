@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false, reportOptionalMemberAccess=false
 import datetime
 import re
 
@@ -1476,9 +1477,9 @@ def test_tile_redraw_uses_the_saved_view_when_the_url_has_none(client, db_sessio
     assert 'class="cgt-library-card' in r.text and "<tr" not in r.text
 
     # And the callers no longer default the redraw to list themselves.
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
-    src = templates.env.loader.searchpath[0]
+    src = TEMPLATES_DIR
     for name in ("partials/library_detail.html", "partials/completion_detail.html"):
         body = open(src + "/" + name).read()
         assert "get('view_mode')||'list'" not in body, name
@@ -1489,9 +1490,9 @@ def test_detail_deep_links_open_once(client, db_session):
     """/library?detail=N (and the completions equivalent) left the param in the
     address, so Back, a reload or the view toggle reopened the pane every
     time. Each page strips it as soon as it has read it."""
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
-    src = templates.env.loader.searchpath[0]
+    src = TEMPLATES_DIR
     for name in ("library.html", "completions.html"):
         body = open(src + "/" + name).read()
         auto = body[body.index("(function autoOpenFromQueryParam()") :]
@@ -4931,7 +4932,7 @@ def test_bulk_mode_is_the_view_groups_icon_on_every_page(client, db_session):
     """#234: one Bulk mode control everywhere -- the "Select rows" icon at the
     end of the view toggle group. It used to be a text button that sat in a
     different place on each page, and was called "Select" on Library."""
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
     _signup_and_login(client)
     pages = {
@@ -4946,7 +4947,7 @@ def test_bulk_mode_is_the_view_groups_icon_on_every_page(client, db_session):
         assert 'title="Select rows" aria-label="Select rows" aria-pressed="false"' in group, url
         assert ">Bulk mode<" not in html and ">Select</button>" not in html, url
     # PSN review needs a PSN account to render; its toggle is the same macro.
-    psn = open(templates.env.loader.searchpath[0] + "/psn_review.html").read()
+    psn = open(TEMPLATES_DIR + "/psn_review.html").read()
     assert 'select_toggle("psn-select-toggle"' in psn and ">Bulk mode<" not in psn
 
 
@@ -4965,9 +4966,9 @@ def test_bulk_actions_leave_bulk_mode_on(client, db_session):
     """Confirming or dismissing a batch used to switch bulk mode off, dropping
     you back to the plain list after every batch. The actions no longer exit
     it; the pages re-enter it after the list refreshes."""
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
-    src = templates.env.loader.searchpath[0]
+    src = TEMPLATES_DIR
     psn = open(src + "/psn_review.html").read()
     imp = open(src + "/import_review.html").read()
     lib = open(src + "/library.html").read()
@@ -4983,9 +4984,9 @@ def test_review_actions_hide_their_rows_on_the_click(client, db_session):
     retired itself two seconds later -- the table moved twice per click. Every
     action that takes rows out of a review list now names them, and app.js
     hides them as the request goes out."""
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
-    src = templates.env.loader.searchpath[0]
+    src = TEMPLATES_DIR
 
     def read(name):
         return open(src + "/" + name).read()
@@ -5032,13 +5033,13 @@ def test_toasts_are_brief_single_and_compact():
     """Success/info toasts last 3s (warnings/errors 6s), a new success toast
     replaces the one showing instead of stacking over the buttons being
     clicked, and the spacing is tighter than Bootstrap's defaults."""
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
     js = open("frontend/static/js/app.js").read()
     init = js[js.index("function _initToast(el)") :]
     init = init[: init.index("\n}\n")]
     assert "querySelectorAll('.toast.toast-success')" in init and "old.remove()" in init
-    toast = open(templates.env.loader.searchpath[0] + "/partials/_toast.html").read()
+    toast = open(TEMPLATES_DIR + "/partials/_toast.html").read()
     assert "data-bs-delay=\"{{ 3000 if kind in ('success', 'info') else 6000 }}\"" in toast
     css = open("frontend/static/css/theme.css").read()
     assert "#toast-container .toast { --bs-toast-spacing: 0.5rem; }" in css
@@ -5197,9 +5198,9 @@ def test_editing_from_the_detail_pane_keeps_it_open():
     reloaded the page, so the pane never came back. Now the modal opens over
     the pane and a save refreshes the pane (and the tile) in place; only an
     edit from a row's menu still reloads."""
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
-    src = templates.env.loader.searchpath[0]
+    src = TEMPLATES_DIR
 
     def read(name):
         return open(src + "/" + name).read()
@@ -5258,8 +5259,8 @@ def test_import_preview_fetches_missing_art_on_a_fresh_open(client, db_session):
     assert f"'/library/entries/{entry.id}/detail?fresh_open=true', {{target: '#library-detail-content'" in r.text
     assert f"#library-entry-{entry.id}" in r.text and "cgtImportRowThumb" not in r.text
 
-    from backend.pages_common import templates
+    from backend.pages_common import TEMPLATES_DIR
 
-    page = open(templates.env.loader.searchpath[0] + "/import_review.html").read()
+    page = open(TEMPLATES_DIR + "/import_review.html").read()
     assert "'/tools/import/' + candidateId + '/preview?fresh_open=1'" in page
     assert "window.cgtImportRowThumb = function(candidateId, url)" in page

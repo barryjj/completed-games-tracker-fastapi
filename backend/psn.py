@@ -186,7 +186,7 @@ def _sign_in(db: Session, user: models.User) -> tuple[str, str]:
     return token, account_id
 
 
-def refresh_profile(db: Session, user: models.User) -> tuple[str, str | None]:
+def refresh_profile(db: Session, user: models.User) -> tuple[str | None, str | None]:
     """Lightweight profile refresh (no library crawl). Returns (online_id,
     avatar_url). Raises PsnNpssoExpiredError on a dead token."""
     _sign_in(db, user)
@@ -570,8 +570,8 @@ def demo_title_ids(purchased: list[dict]) -> set[str]:
     is not a demo's: a trial that unlocks into the full game shares one.
     """
     ids = ("titleId", "productId")
-    kept = {p.get(k) for p in purchased if not is_non_game(p) for k in ids if p.get(k)}
-    return {p.get(k) for p in purchased if is_non_game(p) for k in ids if p.get(k)} - kept
+    kept = {v for p in purchased if not is_non_game(p) for k in ids if (v := p.get(k))}
+    return {v for p in purchased if is_non_game(p) for k in ids if (v := p.get(k))} - kept
 
 
 def merge_library(purchased: list[dict], titles: list[dict], played: list[dict]) -> dict:
@@ -581,7 +581,9 @@ def merge_library(purchased: list[dict], titles: list[dict], played: list[dict])
     Each merged item keeps every id, the trophy block, the play block,
     membership, and image URLs (URLs are reference-only — art comes from SGDB
     by design; PSN native art is deliberately never written to GameArtwork)."""
-    lib: dict[str, dict] = {}
+    # Keyed by the record's id, falling back to its name; None only for a
+    # record with neither, which Sony does not send.
+    lib: dict[str | None, dict] = {}
 
     pre = {"purchased": len(purchased), "titles": len(titles), "played": len(played)}
     demo_ids = demo_title_ids(purchased)
@@ -1226,7 +1228,7 @@ def platform_candidates(item: dict) -> list[str]:
     return ranked + sorted(toks - set(ranked))
 
 
-def _platform_of_category(category: str) -> str | None:
+def _platform_of_category(category: str | None) -> str | None:
     c = str(category or "").lower()
     for prefix, platform in _CATEGORY_PLATFORM.items():
         if c.startswith(prefix):
@@ -1240,8 +1242,7 @@ def played_platforms(item: dict) -> list[str]:
     From all of its play categories, not the single `category` field, which only
     keeps the last record merged: a game played on PS4 and again on PS5 is on
     both, so a PS5 filter must find it (#227)."""
-    found = {_platform_of_category(c) for c in (item.get("playCategories") or [item.get("category")])}
-    found.discard(None)
+    found = {p for c in (item.get("playCategories") or [item.get("category")]) if (p := _platform_of_category(c))}
     ranked = [p for p in _PS_PLATFORM_RANK if p in found]
     return ranked + sorted(found - set(ranked))
 
@@ -1532,7 +1533,7 @@ def _fold_into_decided(db: Session, user: models.User, row: models.PsnReviewCand
     raw.update(_sku_play(raw, item))
     if twin:
         ext = external_id_for(item)
-        raw["aliasIds"] = sorted((set(raw.get("aliasIds") or []) | {ext}) - {row.external_id, None})
+        raw["aliasIds"] = sorted(a for a in set(raw.get("aliasIds") or []) | {ext} if a is not None and a != row.external_id)
         for stale in (
             db.query(models.PsnReviewCandidate)
             .filter(
@@ -1780,13 +1781,14 @@ def import_merged(db: Session, user: models.User, merged: list[dict]) -> dict:
         if is_pc_copy(item):
             skipped_pc_dupe += 1
             continue
-        if not external_id_for(item):
+        ext_id = external_id_for(item)
+        if not ext_id:
             skipped_no_id += 1
             continue
         # An already-decided cross-play game re-imports its chosen platforms, so
         # a re-sync refreshes their playtime like any other psn row. A dismissed
         # one has an empty list and so imports nothing.
-        row = decided.get(external_id_for(item))
+        row = decided.get(ext_id)
         # Sony's data improves over time — a lapsed PS+ that gets renewed puts
         # purchases back in the feed. When that gives us a way to identify
         # something we could not before, the sync has a change to propose, so
@@ -1797,8 +1799,9 @@ def import_merged(db: Session, user: models.User, merged: list[dict]) -> dict:
             continue
         twin = False
         if row is None:
-            row = decided_alias.get(external_id_for(item))
-        set_row = decided_set.get((item.get("npCommunicationId"), (item.get("platform") or "").upper()))
+            row = decided_alias.get(ext_id)
+        # "" for a record with no set: the map holds only rows that have one.
+        set_row = decided_set.get((item.get("npCommunicationId") or "", (item.get("platform") or "").upper()))
         # No row of its own, or only the dismissed one a group's confirm left
         # behind for its second SKU: it is the confirmed copy's other ID.
         if set_row is not None and set_row is not row and (row is None or (row.status == "dismissed" and set_row.status == "confirmed")):
@@ -2207,7 +2210,8 @@ def sync_trophies(db: Session, user: models.User, progress_callback=None, sleep:
         if not need_defs and not need_earned:
             out["skipped"] += 1
             continue
-        if token is None:
+        # Set together by the one sign-in; both checked so the types say so.
+        if token is None or account_id is None:
             token, account_id = _sign_in(db, user)
         try:
             if need_defs:
@@ -2703,9 +2707,10 @@ def _igdb_facts(item: dict) -> dict | None:
     meta = (item or {}).get("igdbMeta") or {}
     if not meta:
         return None
+    game_type = meta.get("game_type")
     return {
         "year": meta.get("year"),
-        "type": _IGDB_TYPE_LABELS.get(meta.get("game_type")),
+        "type": _IGDB_TYPE_LABELS.get(game_type) if game_type is not None else None,
         "url": f"https://www.igdb.com/games/{meta['slug']}" if meta.get("slug") else None,
         # A bundle's games, as IGDB lists them (#235), each with its DLC.
         **_bundle_tree(meta.get("contains") or []),
@@ -3408,7 +3413,7 @@ def confirm_entry_decision(
     proposer = next((m for m in members if m.proposed_title and m.proposal_status != "rejected"), None)
     accepted = proposer is not None
     matched = next((m for m in members if m.proposal_status == "matched" and m.proposed_igdb_id), None)
-    same_as_proposed = accepted and titles.normalize_for_match(typed) == titles.normalize_for_match(proposer.proposed_title)
+    same_as_proposed = proposer is not None and titles.normalize_for_match(typed) == titles.normalize_for_match(proposer.proposed_title)
 
     def _named(item: dict) -> dict:
         """The record's own data, under the name and id being confirmed."""
@@ -3423,9 +3428,9 @@ def confirm_entry_decision(
             # The id only travels with the name IGDB actually proposed. A typed
             # name is the user overruling the match, so claiming its id would
             # attach metadata for a game they just said this isn't.
-            if same_as_proposed:
+            if same_as_proposed and proposer is not None:
                 item["igdbId"] = proposer.proposed_igdb_id
-        elif accepted:
+        elif proposer is not None:
             item["displayName"] = proposer.proposed_title
             item["name"] = proposer.proposed_title
             item["igdbId"] = proposer.proposed_igdb_id
@@ -4345,7 +4350,7 @@ def _proposal_by_concept(user: models.User, item: dict, igdb_ids: list[int]) -> 
     from . import igdb
 
     concept = item.get("conceptId")
-    if not concept or not igdb_ids:
+    if not concept or not igdb_ids or not (user.twitch_client_id and user.twitch_client_secret):
         return None
     try:
         hit = igdb.lookup_by_ps_concept(user.twitch_client_id, user.twitch_client_secret, concept)
@@ -4682,8 +4687,8 @@ def _refresh_bundle_contents(db: Session, user: models.User, exclude: set) -> in
         contents = _bundle_contents(user, r.proposed_igdb_id)
         if not contents:
             continue
-        meta = {**r.raw_data["igdbMeta"], "contains": contents}
-        r.raw_data = {**r.raw_data, "igdbMeta": meta}
+        raw = r.raw_data or {}
+        r.raw_data = {**raw, "igdbMeta": {**(raw.get("igdbMeta") or {}), "contains": contents}}
         db.commit()
         refreshed += 1
         time.sleep(_PAGE_SLEEP_S)
@@ -4695,6 +4700,8 @@ def _bundle_contents(user: models.User, bundle_id) -> list[dict]:
     Display only, so a failed lookup is an empty list, not a failed row."""
     from . import igdb
 
+    if not (user.twitch_client_id and user.twitch_client_secret):
+        return []
     try:
         return igdb.bundle_contents(user.twitch_client_id, user.twitch_client_secret, int(bundle_id))
     except Exception:
@@ -4760,7 +4767,9 @@ def link_igdb_ids(db: Session, user: models.User, progress_callback=None) -> dic
         )
         .all()
     )
-    seen_ext = {c.external_id for c in db.query(models.PsnReviewCandidate).filter(models.PsnReviewCandidate.user_id == user.id).all()}
+    seen_ext: set[str | None] = {
+        c.external_id for c in db.query(models.PsnReviewCandidate).filter(models.PsnReviewCandidate.user_id == user.id).all()
+    }
 
     out = {"checked": 0, "linked": 0, "queued": 0, "no_match": 0, "errored": 0}
     for i, rel in enumerate(releases):

@@ -1130,7 +1130,8 @@ def import_confirm(
             status_code=409,
         )
 
-    if candidate.proposed_action == "add_to_existing" and candidate.library_entry_id:
+    # library_entry is there: the refusal above handles it missing.
+    if candidate.proposed_action == "add_to_existing" and candidate.library_entry_id and candidate.library_entry:
         _confirm_add_to_existing(db, current_user, candidate)
         db.commit()
         tab_counts = _import_tab_counts(db, current_user.id)

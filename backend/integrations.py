@@ -894,7 +894,7 @@ async def _run_sync_job(job_id: str, user_id: int, kind: str) -> None:
             jobs.mark_failed(job_id, "User no longer exists.")
             return
 
-        module = _JOB_MODULES.get(spec.get("module"), steam)
+        module = _JOB_MODULES.get(spec.get("module") or "", steam)
         fn = getattr(module, spec["fn"])
         if kind == "steam_refresh_catalog":
             result = await asyncio.to_thread(fn, user.steam_api_key)
@@ -1465,29 +1465,23 @@ def requeue_broken_cover_art(
          corrected.
 
     Safe to run repeatedly."""
-    from sqlalchemy import or_
+    from sqlalchemy import or_, select
 
+    # select() rather than Query.subquery(): IN() given a subquery is coerced
+    # with a deprecation warning in SQLAlchemy 2.
     # Case 1: confirmed invalid
-    invalid_subq = (
-        db.query(models.GameArtwork.release_id)
-        .filter(
-            models.GameArtwork.artwork_type == "cover_h",
-            models.GameArtwork.source == "steam",
-            models.GameArtwork.is_valid.is_(False),
-        )
-        .subquery()
+    invalid_subq = select(models.GameArtwork.release_id).where(
+        models.GameArtwork.artwork_type == "cover_h",
+        models.GameArtwork.source == "steam",
+        models.GameArtwork.is_valid.is_(False),
     )
     # Case 2: old constructed URL, not yet verified by the worker
-    old_cdn_subq = (
-        db.query(models.GameArtwork.release_id)
-        .filter(
-            models.GameArtwork.artwork_type == "cover_h",
-            models.GameArtwork.source == "steam",
-            models.GameArtwork.is_valid.is_(True),
-            models.GameArtwork.verified_at.is_(None),
-            models.GameArtwork.url.like("%cdn.akamai.steamstatic.com/steam/apps/%"),
-        )
-        .subquery()
+    old_cdn_subq = select(models.GameArtwork.release_id).where(
+        models.GameArtwork.artwork_type == "cover_h",
+        models.GameArtwork.source == "steam",
+        models.GameArtwork.is_valid.is_(True),
+        models.GameArtwork.verified_at.is_(None),
+        models.GameArtwork.url.like("%cdn.akamai.steamstatic.com/steam/apps/%"),
     )
     releases = (
         db.query(models.GameRelease)

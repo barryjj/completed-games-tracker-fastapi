@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false, reportOptionalMemberAccess=false
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -354,9 +355,9 @@ def test_run_sync_job_full_imports_games_and_dlc(db_session):
     final = jobs.get(job.id)
     assert final.status == jobs.JobStatus.DONE
     # New format: "Steam sync complete\n+2 games · +2 DLC\n2 games · 2 DLC total"
-    assert "Steam sync complete" in final.message
-    assert "+2 games" in final.message
-    assert "+2 DLC" in final.message
+    assert "Steam sync complete" in (final.message or "")
+    assert "+2 games" in (final.message or "")
+    assert "+2 DLC" in (final.message or "")
 
     # 2 games + 2 DLC = 4 library entries
     db_session.expire_all()
@@ -413,7 +414,7 @@ def test_run_sync_job_dlc_only(db_session):
 
     final = jobs.get(job.id)
     assert final.status == jobs.JobStatus.DONE
-    assert "DLC sync complete" in final.message
+    assert "DLC sync complete" in (final.message or "")
     # 1 existing game + 2 new DLC = 3 library entries
     db_session.expire_all()
     assert db_session.query(models.UserLibraryEntry).count() == 3
@@ -451,8 +452,8 @@ def test_run_sync_job_refresh_catalog(db_session):
 
     final = jobs.get(job.id)
     assert final.status == jobs.JobStatus.DONE
-    assert "catalog refreshed" in final.message
-    assert "3" in final.message
+    assert "catalog refreshed" in (final.message or "")
+    assert "3" in (final.message or "")
 
 
 def test_run_sync_job_unknown_kind_marks_failed(db_session):
@@ -472,7 +473,7 @@ def test_run_sync_job_unknown_kind_marks_failed(db_session):
 
     final = jobs.get(job.id)
     assert final.status == jobs.JobStatus.FAILED
-    assert "Unknown" in final.error
+    assert "Unknown" in (final.error or "")
 
 
 def test_sync_kickoff_concurrent_runs_blocked_across_kinds(client, db_session):

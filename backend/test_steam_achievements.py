@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false, reportOptionalMemberAccess=false
 """The Steam half of #136: definitions once per app, progress per entry,
 self-gating on the appdetails total and the last-played stamp."""
 
@@ -48,7 +49,7 @@ def _b64(claims: dict) -> str:
 
 
 def _entry(
-    db, user, appid: str, *, playtime: int = 60, last_played=None, appdetails=None, is_dlc=False, title=None
+    db, user, appid: str, *, playtime: int | None = 60, last_played=None, appdetails=None, is_dlc=False, title=None
 ) -> models.UserLibraryEntry:
     game = models.Game(title=title or f"Game {appid}", is_dlc=is_dlc)
     db.add(game)
@@ -200,6 +201,7 @@ def test_migration_moves_stored_steam_icons_to_the_current_host(db_session, monk
 
     path = next(pathlib.Path(__file__).parent.parent.glob("alembic/versions/b5e8d1f3a7c2_*.py"))
     spec = importlib.util.spec_from_file_location("mig_b5e8d1f3a7c2", path)
+    assert spec is not None and spec.loader is not None
     mig = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mig)
 
@@ -269,7 +271,7 @@ def test_sync_refetches_definitions_when_the_store_total_grows(db_session, monke
     assert sa.sync_achievements(db_session, user, sleep=0)["skipped"] == 1
 
     release = entry.release
-    release.raw_data = {**release.raw_data, "appdetails": {"achievements": {"total": 3}}}
+    release.raw_data = {**(release.raw_data or {}), "appdetails": {"achievements": {"total": 3}}}
     db_session.commit()
     bigger = _SCHEMA + [{"name": "ACH_DLC", "displayName": "Expansion"}]
     player = _PLAYER + [{"apiname": "ACH_DLC", "achieved": 0}]
@@ -426,7 +428,7 @@ def test_private_game_keeps_its_counts_and_is_not_retried_until_they_move(db_ses
     kept = private.release.raw_data[sa._PROGRESS_KEY]
     assert kept["unlocked"] == 2 and kept["private"] is True
     assert _rows(db_session, user, "1281160") == [], "no per-achievement rows could be had"
-    assert sa._SCHEMA_KEY in private.release.raw_data and "forbidden" not in private.release.raw_data[sa._SCHEMA_KEY]
+    assert sa._SCHEMA_KEY in (private.release.raw_data or {}) and "forbidden" not in private.release.raw_data[sa._SCHEMA_KEY]
     # ...but it counts: the account's summary came from the batch.
     assert (_set(db_session, user, "1281160").earned, _set(db_session, user, "1281160").total) == (2, 2)
 
@@ -480,7 +482,7 @@ def test_access_token_is_renewed_when_stale(db_session, monkeypatch):
 
 def test_sync_without_credentials_reports_it():
     user = models.User(name="t", username="t", password_hash="x", api_token="tok")
-    assert sa.sync_achievements(None, user)["skipped_no_credentials"] is True
+    assert sa.sync_achievements(None, user)["skipped_no_credentials"]  # pyright: ignore[reportArgumentType] -- returns before touching the db is True
 
 
 def test_steam_games_sync_chains_the_achievement_pass(db_session, monkeypatch):
@@ -507,7 +509,7 @@ def test_achievements_job_is_a_steam_job_with_its_own_report():
     assert integrations.job_service("steam_achievements") == "steam"
     spec = integrations._STEAM_KINDS["steam_achievements"]
     assert spec["module"] == "steam_achievements" and spec["progress"] is True
-    report = lambda result: integrations._format_sync_result(None, None, "steam_achievements", result)  # noqa: E731
+    report = lambda result: integrations._format_sync_result(None, None, "steam_achievements", result)  # noqa: E731  # pyright: ignore[reportArgumentType]
     text = report({"sets": 3, "earned": 12, "skipped": 40, "errored": 0, "fetched": 3, "checked": 43})
     assert "3 sets fetched" in text and "12 achievements earned" in text and "40 already current" in text
     assert "private" in report({"sets": 0, "earned": 0, "skipped": 0, "errored": 1, "stopped": 403})

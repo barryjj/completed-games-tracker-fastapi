@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false, reportOptionalMemberAccess=false
 """The detail pane's view of one achievement set (#210)."""
 
 import datetime

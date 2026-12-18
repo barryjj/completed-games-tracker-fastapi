@@ -223,7 +223,7 @@ def _clean_store_title(name: str | None) -> str:
     return re.sub(r"\s{2,}", " ", s).strip(" -–")
 
 
-def _bundle_titleids(db, product_id: str) -> set[str]:
+def _bundle_titleids(db, product_id: str | None) -> set[str]:
     """The distinct titleIds (release external_ids) that share this productId."""
     from . import models
 

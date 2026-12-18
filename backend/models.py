@@ -956,7 +956,9 @@ class PsnReviewCandidate(Base):
     status: Mapped[str] = mapped_column(String, nullable=False, default="pending", index=True)
     # Platforms the user picked on confirm. [] is a real answer ("own it on
     # nothing") and is why this is nullable-JSON rather than a delimited string.
-    chosen_platforms: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # A played-only row stores its decision here instead, a dict (see
+    # psn._record_decision) -- hence the wider type; the column is JSON either way.
+    chosen_platforms: Mapped[list | dict | None] = mapped_column(JSON, nullable=True)
     # SGDB art fetched by title — these rows have no library entry to borrow it
     # from, exactly like ImportCandidate.thumbnail_url. Three types because the
     # two views want different shapes: the list shows a horizontal grid, the

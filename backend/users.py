@@ -2,7 +2,7 @@ import datetime
 import secrets
 
 from fastapi import HTTPException
-from passlib.hash import pbkdf2_sha256
+from passlib.hash import pbkdf2_sha256  # pyright: ignore[reportAttributeAccessIssue] -- built at import time
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 

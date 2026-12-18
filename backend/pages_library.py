@@ -1232,8 +1232,8 @@ def clear_cover_override(
 @router.get("/library/entries/{entry_id}/card")
 def library_entry_card(
     entry_id: int,
+    request: Request,
     view_mode: str | None = Query(None),
-    request: Request = None,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
@@ -1400,8 +1400,8 @@ def auto_fetch_grid(
 @router.get("/completions/{completion_id}/card")
 def completion_card_fragment(
     completion_id: int,
+    request: Request,
     view_mode: str | None = Query(None),
-    request: Request = None,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):

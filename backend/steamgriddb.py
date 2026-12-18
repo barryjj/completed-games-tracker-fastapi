@@ -727,7 +727,7 @@ def fill_psn_review_thumbnails(
     api_key = user.steamgriddb_api_key
     gaps = psn.review_thumbnail_gaps(db, user.id)
     total = len(gaps)
-    thumbs: dict[str, str] = {}
+    thumbs: dict[str, dict] = {}
     filled = 0
     no_candidate = 0
     errored = 0

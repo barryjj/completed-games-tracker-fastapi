@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false, reportOptionalMemberAccess=false
 """PS Store product-page parsing (#168).
 
 The fixture is built in-code rather than committing a ~700 KB real page, but it
@@ -400,7 +401,7 @@ def test_rerun_repairs_trademark_and_edition_cruft(db_session):
     gets cleaned on the next run without re-fetching."""
     user = _user(db_session, "cleaner")
     rel = _psn_release(db_session, "Diablo® IV - Standard Edition", product_id="UP0-CUSA9_00-D", user=user)
-    rel.raw_data = {**rel.raw_data, "store": {"name": "Diablo® IV - Standard Edition"}}
+    rel.raw_data = {**(rel.raw_data or {}), "store": {"name": "Diablo® IV - Standard Edition"}}
     rel.metadata_fetched_at = __import__("datetime").datetime.now(__import__("datetime").UTC)
     db_session.commit()
 

@@ -55,11 +55,17 @@ Personal game completion tracker. FastAPI backend, Jinja2/HTMX frontend, SQLite 
 - No top-level directory restructuring without approval.
 - Match existing patterns before introducing new ones.
 - Tests live in `backend/test_*.py` and use pytest with in-memory SQLite. Run them before committing.
-- **Before pushing, run what CI runs — all three, in this order:**
-  `ruff check .` → `ruff format .` → `pytest backend/ -q`.
+- **Before pushing, run what CI runs — all four, in this order:**
+  `ruff check .` → `ruff format .` → `pyright` → `pytest backend/ -q`.
   Never format → test → reformat → test again. `ruff check` is the one that gets
   forgotten: the workflow (`.github/workflows/ci.yml`) runs `ruff check .` *and*
   `ruff format --check .`, so passing the formatter alone is not passing CI.
+- **Pyright runs in standard mode** (`[tool.pyright]` in `pyproject.toml`; VS Code's
+  Pylance reads the same config). It must stay at 0 errors. Narrow an Optional
+  (`x or ""`, an early `continue`, an explicit check) rather than silencing it;
+  `# pyright: ignore[rule]` only with a reason on the same line. Test files turn
+  off the two "might be None" rules in a pragma on line 1 — a test fetching its
+  own row fails loudly anyway. Strict mode is not the goal; if ever, file by file.
 - **Never open a PR in order to trigger CI.** It runs on `push: [main]` and
   `pull_request`, so a feature branch has no run until a PR exists — that is not
   a reason to open one. The commands above are the same commands. A PR is opened

@@ -32,6 +32,12 @@ jobs:
       - name: Ruff format check
         run: ruff format --check .
 
+      # Standard mode, per [tool.pyright] in pyproject.toml. --pythonpath
+      # because CI installs into the runner's Python, not the .venv that config
+      # names for local use.
+      - name: Pyright
+        run: pyright --pythonpath "$(which python)"
+
       - name: Pytest
         run: pytest backend/ -q
         env:

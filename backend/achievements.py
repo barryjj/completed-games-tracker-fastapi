@@ -57,7 +57,8 @@ def owners(db: Session, user_id: int, keys: set[tuple[str, str]]) -> dict[tuple[
     steam_ids = {sid for src, sid in keys if src == "steam"}
     if steam_ids:
         for entry in base.filter(gr.source == "steam", gr.external_id.in_(steam_ids)).all():
-            out[("steam", entry.release.external_id)].append(entry)
+            # Matched IN the id set, so never None.
+            out[("steam", entry.release.external_id or "")].append(entry)
     psn_ids = {sid for src, sid in keys if src == "psn"}
     if psn_ids:
         rows = base.filter(
@@ -219,7 +220,7 @@ def set_view(db: Session, user_id: int, source: str, set_id: str) -> dict | None
                 # PSN ships one icon per trophy; a locked one is greyed in CSS.
                 "grey": not earned and not d.icon_locked_url,
                 "earned": earned,
-                "earned_at": a.earned_at if earned else None,
+                "earned_at": a.earned_at if a and earned else None,
                 "rarity_pct": d.rarity_pct,
                 "tier": d.tier,
                 "group_id": d.group_id or "default",

@@ -1,3 +1,4 @@
+# pyright: reportOptionalSubscript=false, reportOptionalMemberAccess=false
 """PSN crawl + snapshot tests (PR 1 of #135 — no library writes yet)."""
 
 import json
@@ -7298,7 +7299,7 @@ def test_the_crawl_refresh_keeps_what_igdb_said(db_session):
     item = {"titleId": "CUSA0001_00", "name": "X", "platform": "PS4", "sources": ["purchased"]}
     cand = psn._upsert_review_candidate(db_session, user, item, "title_fix")
     cand.proposed_igdb_id = 5
-    cand.raw_data = {**cand.raw_data, "proposalVersion": psn._PROPOSAL_VERSION, "igdbMeta": {"year": "2018", "slug": "x"}}
+    cand.raw_data = {**(cand.raw_data or {}), "proposalVersion": psn._PROPOSAL_VERSION, "igdbMeta": {"year": "2018", "slug": "x"}}
     db_session.commit()
     psn._upsert_review_candidate(db_session, user, {**item, "trophyProgress": 10}, "title_fix")
     db_session.commit()
@@ -7315,7 +7316,7 @@ def test_a_match_without_its_facts_is_looked_up_again(db_session, monkeypatch):
         db_session, user, {"titleId": "CUSA0002_00", "name": "Y", "platform": "PS4", "sources": ["purchased"]}, "title_fix"
     )
     cand.proposed_igdb_id, cand.proposal_status = 7, "matched"
-    cand.raw_data = {**cand.raw_data, "proposalVersion": psn._PROPOSAL_VERSION}  # current, but no igdbMeta
+    cand.raw_data = {**(cand.raw_data or {}), "proposalVersion": psn._PROPOSAL_VERSION}  # current, but no igdbMeta
     db_session.commit()
     hit = [{"id": 7, "name": "Y", "platform_ids": [48], "game_type": 0, "released": "2020-01-01", "slug": "y"}]
     monkeypatch.setattr(psn, "_igdb_search_adapter", lambda *a, **k: lambda t, i: hit)
@@ -7489,7 +7490,7 @@ def test_review_art_refetches_when_the_year_was_not_known(db_session):
         db_session, user, {"titleId": "CUSA07408_00", "name": "God of War", "platform": "PS4", "sources": ["purchased"]}, "title_fix"
     )
     cand.thumbnail_url, cand.hero_url = "t.png", "h.png"
-    cand.raw_data = {**cand.raw_data, "artForTitle": "God of War", "igdbMeta": {"year": "2018"}}
+    cand.raw_data = {**(cand.raw_data or {}), "artForTitle": "God of War", "igdbMeta": {"year": "2018"}}
     db_session.commit()
     gaps = psn.review_thumbnail_gaps(db_session, user.id)
     assert gaps == [{"external_id": "CUSA07408_00", "title": "God of War", "year": 2018}]
@@ -7674,7 +7675,7 @@ def test_an_unidentified_glued_digit_title_is_looked_up_again(db_session, monkey
         "title_fix",
     )
     cand.proposal_status = "none"
-    cand.raw_data = {**cand.raw_data, "proposalVersion": psn._PROPOSAL_VERSION}
+    cand.raw_data = {**(cand.raw_data or {}), "proposalVersion": psn._PROPOSAL_VERSION}
     db_session.commit()
     seen = []
 
@@ -7742,7 +7743,7 @@ def _confirm_with_art(client, db_session, ext_id, name, art_for=None, hero="http
     cand = db_session.query(models.PsnReviewCandidate).filter_by(external_id=ext_id).one()
     cand.thumbnail_url, cand.hero_url, cand.logo_url = "https://sgdb.example/grid.png", hero, "https://sgdb.example/logo.png"
     if art_for:
-        cand.raw_data = {**cand.raw_data, "artForTitle": art_for}
+        cand.raw_data = {**(cand.raw_data or {}), "artForTitle": art_for}
     db_session.commit()
     return user
 
@@ -7792,6 +7793,7 @@ def test_psn_carry_never_overwrites_art_the_entry_has(db_session):
     db_session.add(user)
     db_session.flush()
     pid = models.resolve_platform_id(db_session, "PS4")
+    assert pid is not None
     game = models.Game(title="Kept")
     db_session.add(game)
     db_session.flush()
@@ -8056,7 +8058,7 @@ def test_unmatched_rows_are_looked_up_again_once_and_a_bundle_lists_its_games(db
     assert trophies.raw_data["searchProfile"] == psn._SEARCH_PROFILE
     # Once: the next sync spends nothing on the row that still has no match.
     assert psn.fill_review_proposals(db_session, user, store_sleep=0)["checked"] == 0
-    facts = psn._igdb_facts(purchase.raw_data)
+    facts = psn._igdb_facts(purchase.raw_data or {})
     assert facts["type"] == "Bundle" and facts["contains"][0]["name"] == "Amnesia: The Dark Descent"
     # Bare names, as rows matched before the type was fetched stored them,
     # all count as games.
@@ -8116,7 +8118,7 @@ def test_a_matched_bundle_stored_as_bare_names_has_its_list_refetched_once(db_se
     db_session.refresh(row)
     assert row.raw_data["igdbMeta"]["contains"] == fresh
     assert row.raw_data["igdbMeta"]["slug"] == "bl-hc", "only the list changes"
-    assert psn._igdb_facts(row.raw_data)["contains_label"] == "1 game + 1 DLC"
+    assert psn._igdb_facts(row.raw_data or {})["contains_label"] == "1 game + 1 DLC"
     # Once: the list is no longer bare names.
     assert psn.fill_review_proposals(db_session, user, store_sleep=0)["bundles_refreshed"] == 0
     assert calls == [777]
@@ -8201,7 +8203,7 @@ def test_confirming_a_bundle_match_creates_a_collection(db_session):
     _seed_review(db_session, user, [item], kind="title_fix")
     cand = db_session.query(models.PsnReviewCandidate).filter_by(external_id="PPSA01529_00").one()
     cand.proposal_status, cand.proposed_igdb_id = "matched", 555
-    cand.raw_data = {**cand.raw_data, "igdbMeta": {"game_type": 3}}
+    cand.raw_data = {**(cand.raw_data or {}), "igdbMeta": {"game_type": 3}}
     db_session.commit()
 
     assert psn.confirm_entry_decision(db_session, user, "PPSA01529_00", ["PS5"])["created"] == 1
@@ -8218,10 +8220,11 @@ def test_a_confirm_that_creates_nothing_leaves_the_row_in_the_queue(client, db_s
     token = _signup_and_login(client)
     user = db_session.query(models.User).filter_by(api_token=token).first()
     ps3 = models.resolve_platform_id(db_session, "PS3")
+    assert ps3 is not None
     season = {"npCommunicationId": "NPWR01104_00", "name": "Season", "displayName": "Season", "platform": "PS3", "igdbId": 9534}
     assert psn._import_one(db_session, user, season, ps3) == "added"
     db_session.commit()
-    episode = {"npCommunicationId": "NPWR01220_00", "name": "Episode 2", "displayName": "Episode 2", "platform": "PS3"}
+    episode: dict = {"npCommunicationId": "NPWR01220_00", "name": "Episode 2", "displayName": "Episode 2", "platform": "PS3"}
     episode["sources"] = ["titles"]
     _seed_review(db_session, user, [episode])
     cand = db_session.query(models.PsnReviewCandidate).filter_by(external_id="NPWR01220_00").one()
