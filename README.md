@@ -1,5 +1,7 @@
 # Completed Games Tracker
 
+[![CI](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/ci.yml) [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff) [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/) [![HTMX](https://img.shields.io/badge/HTMX-3366CC?logo=htmx&logoColor=white)](https://htmx.org/) [![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/) [![Tauri](https://img.shields.io/badge/Tauri-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
+
 A personal, local-first tracker for the games you own and the games you've finished.
 It pulls your libraries in from Steam and PlayStation Network, imports years of history from
 a spreadsheet, matches everything against IGDB, and gives it real cover art. It runs as a
@@ -86,7 +88,7 @@ friends together.
 ## Screenshots
 
 | | |
-|---|---|
+| --- | --- |
 | ![Library cover grid, collections A to Z](docs/screenshots/library-grid.jpg) | ![PS5 library sorted by recently played, borderless cover grid](docs/screenshots/library-recent.jpg) |
 | **Library**: cover grid with filters and view controls (Collections, A–Z) | **Recently played**: PS5 games by last play time, borderless at a small cover size |
 | ![Library searched for a franchise, with a game's detail pane open](docs/screenshots/library-detail.jpg) | ![This year's completions, oldest first](docs/screenshots/completions-this-year.jpg) |
@@ -102,7 +104,7 @@ one.
 ## Stack
 
 | Layer | Technology |
-|---|---|
+| --- | --- |
 | Backend | [FastAPI](https://fastapi.tiangolo.com/), Python 3.12 |
 | Frontend | Server-rendered [Jinja2](https://jinja.palletsprojects.com/) templates, [HTMX](https://htmx.org/), Bootstrap. No JS framework |
 | Database | SQLite via [SQLAlchemy](https://www.sqlalchemy.org/) 2.0 |
@@ -156,7 +158,7 @@ by hand, or after adding one:
 Everything is configured in the app, under **Settings → Integrations**:
 
 | Service | What it needs |
-|---|---|
+| --- | --- |
 | Steam | Sign in with Steam. A Web API key for the library sync. Store cookies for DLC, captured by the desktop app |
 | PlayStation Network | An NPSSO token, captured by the desktop app's PSN sign-in |
 | IGDB | A Twitch application's client ID and secret |
@@ -205,7 +207,7 @@ Tests live in `backend/test_*.py` and run against in-memory SQLite with no netwo
 
 ### Layout
 
-```
+```text
 backend/          FastAPI app: models, routes (pages_*.py), integrations, importers, workers
   main.py         entry point
 frontend/
