@@ -58,8 +58,9 @@ Personal game completion tracker. FastAPI backend, Jinja2/HTMX frontend, SQLite 
 - **Before pushing, run what CI runs — all four, in this order:**
   `ruff check .` → `ruff format .` → `pyright` → `pytest backend/ -q`.
   Never format → test → reformat → test again. `ruff check` is the one that gets
-  forgotten: the workflow (`.github/workflows/ci.yml`) runs `ruff check .` *and*
-  `ruff format --check .`, so passing the formatter alone is not passing CI.
+  forgotten: `ruff.yml` runs `ruff check .` *and* `ruff format --check .`, so
+  passing the formatter alone is not passing CI. Each check is its own workflow
+  (`ruff.yml`, `pyright.yml`, `tests.yml`) so each has its own README badge.
 - **Pyright runs in standard mode** (`[tool.pyright]` in `pyproject.toml`; VS Code's
   Pylance reads the same config). It must stay at 0 errors. Narrow an Optional
   (`x or ""`, an early `continue`, an explicit check) rather than silencing it;

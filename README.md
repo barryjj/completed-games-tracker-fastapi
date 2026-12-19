@@ -1,6 +1,6 @@
 # Completed Games Tracker
 
-[![CI](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/ci.yml) [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff) [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/) [![HTMX](https://img.shields.io/badge/HTMX-3366CC?logo=htmx&logoColor=white)](https://htmx.org/) [![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/) [![Tauri](https://img.shields.io/badge/Tauri-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
+[![Ruff](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/ruff.yml/badge.svg?branch=main)](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/ruff.yml?query=branch%3Amain) [![Pyright](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/pyright.yml/badge.svg?branch=main)](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/pyright.yml?query=branch%3Amain) [![Tests](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/tests.yml?query=branch%3Amain) [![CodeQL](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/github-code-scanning/codeql/badge.svg?branch=main)](https://github.com/barryjj/completed-games-tracker-fastapi/actions/workflows/github-code-scanning/codeql?query=branch%3Amain) [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/) [![HTMX](https://img.shields.io/badge/HTMX-3366CC?logo=htmx&logoColor=white)](https://htmx.org/) [![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/) [![Tauri](https://img.shields.io/badge/Tauri-24C8DB?logo=tauri&logoColor=white)](https://tauri.app/)
 
 A personal, local-first tracker for the games you own and the games you've finished.
 It pulls your libraries in from Steam and PlayStation Network, imports years of history from
@@ -111,7 +111,7 @@ one.
 | Migrations | [Alembic](https://alembic.sqlalchemy.org/) |
 | Desktop | [Tauri](https://tauri.app/) shell around the local backend |
 | Data sources | Steam Web API and store, PSN, IGDB, SteamGridDB |
-| Tooling | pytest, Ruff, GitHub Actions |
+| Tooling | pytest, [Ruff](https://docs.astral.sh/ruff/), [Pyright](https://microsoft.github.io/pyright/), GitHub Actions |
 
 ## Getting started
 
@@ -186,10 +186,10 @@ details and [`docs/tauri-desktop-plan.md`](docs/tauri-desktop-plan.md) for the d
 
 ## Development
 
-### Tests and lint
+### Tests, lint and types
 
-CI (`.github/workflows/ci.yml`) runs these three. Run them locally, in this order, before
-pushing:
+CI runs these four, as three workflows in `.github/workflows/` (`ruff.yml`, `pyright.yml`
+and `tests.yml`). Run them locally, in this order, before pushing:
 
 ```bash
 .venv/bin/ruff check .
@@ -197,6 +197,10 @@ pushing:
 
 ```bash
 .venv/bin/ruff format --check .
+```
+
+```bash
+.venv/bin/pyright
 ```
 
 ```bash
