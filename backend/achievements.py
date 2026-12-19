@@ -21,13 +21,18 @@ from . import models
 # trophies -- platinum included -- for playing a game's Steam copy through
 # PSN's PC integration, so the set belongs to that game even though no
 # PlayStation entry exists. This link is what makes the Steam entry an owner.
+#
+# A PSN release carries one too when it shares ANOTHER game's list (#242):
+# Dragon's Crown Pro earns on the original's set. Both entries then show it;
+# the account's totals count it once, since they count sets, not games.
 PC_SET_KEY = "psn_trophy_set"
 
 
 def trophy_item_in(raw: dict | None) -> dict | None:
     """The PSN trophy-set item inside a release's raw_data, whichever way it
-    is carried: a PSN release IS its item, a Steam release holds a PC copy's
-    set under PC_SET_KEY. None when there is no set."""
+    is carried: a PSN release IS its item; a PC copy's Steam release, or a
+    PSN release sharing another game's list, holds it under PC_SET_KEY. None
+    when there is no set."""
     raw = raw or {}
     if raw.get("npCommunicationId"):
         return raw
@@ -43,8 +48,9 @@ def owners(db: Session, user_id: int, keys: set[tuple[str, str]]) -> dict[tuple[
     """{(source, set_id): [entries that show it]} for the given sets.
 
     Steam: the release whose appid is the set. PSN: the release whose trophy
-    item is the set -- its own (a PSN release) or an attached PC copy's (a
-    Steam release). A set with no owner is absent from the result.
+    item is the set -- its own, or a linked one (PC_SET_KEY). The set's own
+    release comes first, so a recent unlock links to the game that names the
+    set rather than one sharing it. A set with no owner is absent.
     """
     out: dict[tuple[str, str], list[models.UserLibraryEntry]] = defaultdict(list)
     ule, gr = models.UserLibraryEntry, models.GameRelease
@@ -67,7 +73,7 @@ def owners(db: Session, user_id: int, keys: set[tuple[str, str]]) -> dict[tuple[
                 func.json_extract(gr.raw_data, f"$.{PC_SET_KEY}.npCommunicationId").in_(psn_ids),
             )
         ).all()
-        for entry in rows:
+        for entry in sorted(rows, key=lambda e: not (e.release.raw_data or {}).get("npCommunicationId")):
             item = trophy_item_of(entry.release)
             if item:
                 out[("psn", item["npCommunicationId"])].append(entry)
@@ -281,7 +287,7 @@ def set_view(db: Session, user_id: int, source: str, set_id: str) -> dict | None
 
 def sets_of(release: "models.GameRelease") -> list[tuple[str, str]]:
     """The achievement sets a release shows: a Steam game's own, and a PSN
-    set -- a PlayStation release's, or a PC copy's attached to a Steam one."""
+    set -- its own, or one linked under PC_SET_KEY."""
     keys = []
     if release.source == "steam" and release.external_id:
         keys.append(("steam", release.external_id))
