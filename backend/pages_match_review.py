@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from . import match_review, models
+from . import achievements, match_review, models
 from .models import get_db
 from .pages_common import (
     _base_ctx,
@@ -749,15 +749,15 @@ _SOURCE_LABEL = {"steam": "Steam sync", "psn": "PSN sync"}
 
 
 def _achievement_set_key(release: "models.GameRelease | None") -> tuple[str, str] | None:
-    """The synced release's OWN achievement set: a Steam game's appid, a PSN
-    game's trophy list. A PC trophy list attached to a Steam game is not
-    this game's own and is not shown on a match row."""
+    """The synced release's achievement set: a Steam game's appid, a PSN
+    game's trophy list, shared with another game or not (#242). A PC trophy
+    list attached to a Steam game is not shown on a match row."""
     if release is None:
         return None
     if release.source == "steam" and release.external_id:
         return ("steam", release.external_id)
     if release.source == "psn":
-        npwr = (release.raw_data or {}).get("npCommunicationId")
+        npwr = (achievements.trophy_item_of(release) or {}).get("npCommunicationId")
         return ("psn", npwr) if npwr else None
     return None
 

@@ -8240,3 +8240,130 @@ def test_a_confirm_that_creates_nothing_leaves_the_row_in_the_queue(client, db_s
     assert r.status_code == 409 and "stays in the queue" in r.text
     db_session.refresh(cand)
     assert cand.status == "pending"
+
+
+# ─── a trophy list shared by two games (#242) ───────────────────────────────
+
+_CROWN_SET = {
+    "npCommunicationId": "NPWR03852_00",
+    "trophyTitleName": "Dragon's Crown",
+    "trophyTitlePlatform": "PS3,PSVITA,PS4",
+    "npServiceName": "trophy",
+    "progress": 100,
+    "definedTrophies": {"bronze": 38, "silver": 7, "gold": 3, "platinum": 1},
+    "earnedTrophies": {"bronze": 38, "silver": 7, "gold": 3, "platinum": 1},
+    "lastUpdatedDateTime": "2013-10-04T08:50:12Z",
+}
+_CROWN_PRO = {"titleId": "CUSA10454_00", "name": "Dragon's Crown Pro", "platform": "PS4"}
+_CROWN_PRO_PLAYED = {"titleId": "CUSA10454_00", "name": "Dragon's Crown Pro", "category": "ps4_game", "playDuration": "PT3M54S"}
+
+
+def test_title_sets_are_asked_for_in_fives_and_a_refused_batch_one_by_one(monkeypatch):
+    """One ID Sony doesn't know refuses its whole batch; the rest still count."""
+    monkeypatch.setattr(psn, "_PAGE_SLEEP_S", 0)
+    asked = []
+
+    def fake(token, url, params=None):
+        ids = (params or {})["npTitleIds"].split(",")
+        asked.append(ids)
+        if "T6" in ids:
+            raise httpx.HTTPStatusError("no", request=httpx.Request("GET", url), response=httpx.Response(404))
+        return {"titles": [{"npTitleId": t, "trophyTitles": [] if t == "T2" else [{"npCommunicationId": f"NPWR_{t}"}]} for t in ids]}
+
+    monkeypatch.setattr(psn, "_bearer_get", fake)
+    got = psn._fetch_title_sets("tok", "acct", [f"T{i}" for i in range(1, 9)])
+    assert asked == [["T1", "T2", "T3", "T4", "T5"], ["T6", "T7", "T8"], ["T6"], ["T7"], ["T8"]]
+    # T2 has no set, T6 isn't known: both simply absent.
+    assert sorted(got) == ["T1", "T3", "T4", "T5", "T7", "T8"] and got["T7"] == "NPWR_T7"
+    assert psn._fetch_title_sets("tok", "acct", []) == {}
+
+
+def test_a_rate_limited_title_set_lookup_stops_and_keeps_what_it_has(monkeypatch):
+    monkeypatch.setattr(psn, "_PAGE_SLEEP_S", 0)
+    calls = []
+
+    def fake(token, url, params=None):
+        calls.append(params)
+        if len(calls) > 1:
+            raise httpx.HTTPStatusError("slow down", request=httpx.Request("GET", url), response=httpx.Response(429))
+        return {"titles": [{"npTitleId": "T1", "trophyTitles": [{"npCommunicationId": "NPWR1"}]}]}
+
+    monkeypatch.setattr(psn, "_bearer_get", fake)
+    assert psn._fetch_title_sets("tok", "acct", [f"T{i}" for i in range(1, 16)]) == {"T1": "NPWR1"}
+    assert len(calls) == 2
+
+
+def test_a_rerelease_on_the_originals_trophy_list_shows_its_trophies_too(db_session, monkeypatch, tmp_path):
+    """Dragon's Crown Pro earns on "Dragon's Crown", so a join by name left it
+    showing "—" beside a platinum. Sony's own title lookup links them: two
+    games, two entries, one set, and an entry imported before the link is
+    repaired by the next sync."""
+    from backend import achievements
+
+    _seed_platforms(db_session)
+    monkeypatch.setattr(psn, "DATA_DIR", str(tmp_path))
+    user = _trophy_user(db_session)
+    _stub_crawl(monkeypatch, purchased=[dict(_CROWN_PRO)], titles_=[_CROWN_SET], played=[dict(_CROWN_PRO_PLAYED)])
+    asked = []
+    answer: dict[str, str] = {}
+    monkeypatch.setattr(psn, "_fetch_title_sets", lambda tok, acct, ids: asked.append(ids) or dict(answer))
+
+    # Before the link: Pro is imported bare, the set confirmed as the original.
+    psn.sync_library(db_session, user)
+    psn.confirm_entry_decision(db_session, user, "NPWR03852_00", ["PS3"])
+    pro = db_session.query(models.GameRelease).filter_by(external_id="CUSA10454_00").one()
+    original = db_session.query(models.GameRelease).filter_by(external_id="NPWR03852_00").one()
+    assert asked == [["CUSA10454_00"]] and achievements.sets_of(pro) == []
+
+    answer["CUSA10454_00"] = "NPWR03852_00"
+    psn.sync_library(db_session, user)
+    db_session.expire_all()
+    key = ("psn", "NPWR03852_00")
+    assert achievements.sets_of(pro) == achievements.sets_of(original) == [key]
+    assert achievements.trophy_item_of(pro)["earnedTrophies"]["platinum"] == 1
+    # Still two games, and the account still has the one set.
+    assert pro.game_id != original.game_id and not (pro.raw_data or {}).get("npCommunicationId")
+    assert db_session.query(models.UserAchievementSet).filter_by(user_id=user.id).count() == 1
+    # A recent unlock links to the game the set is named for.
+    assert [e.release_id for e in achievements.owners(db_session, user.id, {key})[key]] == [original.id, pro.id]
+
+    # A later sync whose lookup got no answer doesn't take the link away.
+    answer.clear()
+    psn.sync_library(db_session, user)
+    db_session.expire_all()
+    assert achievements.sets_of(pro) == [key]
+
+
+def test_a_review_row_shows_the_trophies_of_the_list_it_shares(db_session):
+    """The row that started it: "—" on a game whose list is platinumed. The
+    two stay separate rows, since one list doesn't make them one game."""
+    _seed_platforms(db_session)
+    user = _user(db_session, "shared")
+    merged = psn.merge_library([dict(_CROWN_PRO)], [_CROWN_SET], [dict(_CROWN_PRO_PLAYED)])["merged"]
+    assert psn.link_shared_sets(merged, {"CUSA10454_00": "NPWR03852_00"}, [_CROWN_SET]) == 1
+    _seed_review(db_session, user, merged)
+
+    rows = {r["key"]: r for r in psn.import_review_rows(db_session, user.id)}
+    assert set(rows) == {"CUSA10454_00", "NPWR03852_00"}
+    pro = rows["CUSA10454_00"]
+    assert (pro["trophy_earned"], pro["trophy_defined"], pro["trophy_progress"]) == (49, 49, 100)
+    assert pro["trophy_tiers"][0] == {"tier": "platinum", "earned": 1, "defined": 1}
+    assert {i["key"]: i["progress"] for i in psn.review_row_index(db_session, user.id)}["CUSA10454_00"] == 100
+
+    # A refresh without the lookup's answer keeps it.
+    psn._upsert_review_candidate(db_session, user, {k: v for k, v in merged[0].items() if k != psn.PC_SET_KEY}, "title_fix")
+    db_session.commit()
+    assert {r["key"]: r["trophy_earned"] for r in psn.import_review_rows(db_session, user.id)}["CUSA10454_00"] == 49
+
+
+def test_only_launched_games_without_a_set_are_looked_up():
+    """Sony only answers for games the account has launched, so the hundreds
+    of unplayed purchases aren't worth asking about."""
+    merged = [
+        {"titleId": "CUSA_PLAYED_00"},
+        {"titleId": "CUSA_UNPLAYED_00"},
+        {"titleId": "CUSA_HAS_SET_00", "npCommunicationId": "NPWR1"},
+        {"npCommunicationId": "NPWR2"},
+    ]
+    played = [{"titleId": "CUSA_PLAYED_00"}, {"titleId": "CUSA_HAS_SET_00"}, {"titleId": None}]
+    assert psn._titles_missing_a_set(merged, played) == ["CUSA_PLAYED_00"]

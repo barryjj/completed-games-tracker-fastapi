@@ -59,6 +59,10 @@ _TROPHY_SET_URL = "https://m.np.playstation.com/api/trophy/v1/npCommunicationIds
 _TROPHY_GROUPS_URL = "https://m.np.playstation.com/api/trophy/v1/npCommunicationIds/{npwr}/trophyGroups"
 _USER_TROPHIES_URL = "https://m.np.playstation.com/api/trophy/v1/users/{account_id}/npCommunicationIds/{npwr}/trophyGroups/all/trophies"
 _PLAYED_URL = "https://m.np.playstation.com/api/gamelist/v2/users/{account_id}/titles"
+# Which trophy set a title ID belongs to: up to five IDs per call, and only a
+# useful answer for games the account has launched (#242).
+_TITLE_SETS_URL = "https://m.np.playstation.com/api/trophy/v1/users/{account_id}/titles/trophyTitles"
+_TITLE_SETS_BATCH = 5
 # Who the bearer token belongs to. The token is a JWT whose payload carries
 # account_id; this endpoint turns that into onlineId and avatars. The old
 # path went the other way -- Online ID typed by the user, profile2 by name
@@ -306,6 +310,39 @@ def _fetch_played(token: str, account_id: str) -> tuple[list[dict], int | None]:
             break
         time.sleep(_PAGE_SLEEP_S)
     return out, total
+
+
+def _fetch_title_sets(token: str, account_id: str, title_ids: list[str]) -> dict[str, str]:
+    """{title ID: its trophy set's NPWR id}, Sony's own answer (#242). An ID
+    with no set is absent.
+
+    Best effort: this only adds a link, so it never fails the sync. One ID
+    Sony doesn't know refuses its whole batch, so a refused batch is asked
+    again one at a time; being signed out or rate-limited ends it."""
+    out: dict[str, str] = {}
+    batches = [title_ids[i : i + _TITLE_SETS_BATCH] for i in range(0, len(title_ids), _TITLE_SETS_BATCH)]
+    while batches:
+        batch = batches.pop(0)
+        try:
+            data = _bearer_get(token, _TITLE_SETS_URL.format(account_id=account_id), params={"npTitleIds": ",".join(batch)})
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            if status in (401, 403, 429):
+                _logger.warning("PSN title-to-trophy-set lookup stopped: HTTP %s", status)
+                break
+            if len(batch) > 1:
+                batches = [[tid] for tid in batch] + batches
+            time.sleep(_PAGE_SLEEP_S)
+            continue
+        except (httpx.HTTPError, ValueError) as e:
+            _logger.warning("PSN title-to-trophy-set lookup stopped: %s", type(e).__name__)
+            break
+        for t in data.get("titles") or []:
+            npwr = next((s["npCommunicationId"] for s in t.get("trophyTitles") or [] if s.get("npCommunicationId")), None)
+            if t.get("npTitleId") and npwr:
+                out[t["npTitleId"]] = npwr
+        time.sleep(_PAGE_SLEEP_S)
+    return out
 
 
 # ─── Merge (port of the prototype's mergeLibrary + helpers) ────────────────
@@ -782,6 +819,33 @@ def external_id_for(item: dict) -> str | None:
     return item.get("titleId") or item.get("npCommunicationId") or item.get("productId") or None
 
 
+def _titles_missing_a_set(merged: list[dict], played: list[dict]) -> list[str]:
+    """Title IDs worth asking Sony about: launched, and joined to no set."""
+    launched = {p.get("titleId") for p in played}
+    return sorted({m["titleId"] for m in merged if m.get("titleId") in launched and m.get("titleId") and not m.get("npCommunicationId")})
+
+
+def link_shared_sets(merged: list[dict], title_sets: dict[str, str], trophy_titles: list[dict]) -> int:
+    """Give each launched copy the trophy set Sony says it uses, when the
+    merge couldn't (#242). Returns how many were linked.
+
+    The merge joins sets to purchases by name, and a re-release on the
+    original's list has a different one: Dragon's Crown Pro earns on "Dragon's
+    Crown". The link goes under PC_SET_KEY, NOT the item's own
+    npCommunicationId -- that field is identity (grouping, folding a second
+    title ID into a decided row), and Pro is its own game with its own entry.
+    It only SHOWS the original's trophies."""
+    by_npwr = {t["npCommunicationId"]: t for t in trophy_titles if t.get("npCommunicationId")}
+    linked = 0
+    for item in merged:
+        title = by_npwr.get(title_sets.get(item.get("titleId") or "") or "")
+        if title is None or item.get("npCommunicationId"):
+            continue
+        item[PC_SET_KEY] = _set_item(title)
+        linked += 1
+    return linked
+
+
 def _build_report(db: Session, merged: list[dict], filtered: dict, totals: dict, purchased: list[dict] | None = None) -> dict:
     membership = Counter((m.get("membership") or "NONE") for m in merged if "purchased" in m.get("sources", []))
     # Which platforms the purchased feed actually returned. We now ask for the
@@ -850,6 +914,8 @@ def crawl(db: Session, user: models.User) -> tuple[list[dict], dict, dict]:
     played, played_total = _fetch_played(token, account_id)
 
     result = merge_library(purchased, titles, played)
+    title_sets = _fetch_title_sets(token, account_id, _titles_missing_a_set(result["merged"], played))
+    link_shared_sets(result["merged"], title_sets, titles)
     totals = {
         "purchased_fetched": len(purchased),
         "trophy_fetched": len(titles),
@@ -858,7 +924,7 @@ def crawl(db: Session, user: models.User) -> tuple[list[dict], dict, dict]:
         "played_reported": played_total,
     }
     report = _build_report(db, result["merged"], result["filtered"], totals, purchased)
-    raw = {"purchased": purchased, "trophy_titles": titles, "played": played}
+    raw = {"purchased": purchased, "trophy_titles": titles, "played": played, "title_sets": title_sets}
     return result["merged"], report, raw
 
 
@@ -1660,6 +1726,11 @@ def _upsert_review_candidate(db: Session, user: models.User, item: dict, kind: s
         for k, v in (row.raw_data or {}).items()
         if k in ("storeTitle", "rejectedTitle", "proposalVersion", "searchProfile", "matchedVia", "artForTitle", "artForYear", "igdbMeta")
     }
+    # The shared set's link (#242) comes from a lookup that can fail on its own;
+    # the last answer stands until a newer one replaces it.
+    shared = (row.raw_data or {}).get(PC_SET_KEY)
+    if shared and PC_SET_KEY not in item:
+        carried[PC_SET_KEY] = shared
     # Playtime is per title ID and summed (#235), so a joined SKU's time
     # survives its sibling's refresh -- see _sku_play.
     play = _sku_play(row.raw_data or {}, incoming)
@@ -2404,6 +2475,13 @@ def _set_id(cand) -> str | None:
     return cand.external_id if is_trophy_only(cand.external_id) else None
 
 
+def _shown_set_id(cand) -> str | None:
+    """The set whose trophies the row DISPLAYS: its own, or the one it shares
+    with another game (#242). Never for grouping -- that is _set_id's, and a
+    shared list does not make two games one."""
+    return _set_id(cand) or (trophy_item_in(cand.raw_data) or {}).get("npCommunicationId")
+
+
 def _cand_sources(cand) -> list[str]:
     return list((cand.raw_data or {}).get("sources") or [])
 
@@ -2580,7 +2658,7 @@ def review_row_index(db: Session, user_id: int) -> list[dict]:
                 "key": g["key"],
                 "name": _group_name(members),
                 "platforms": platforms,
-                "progress": max(((m.raw_data or {}).get("trophyProgress") or 0) for m in members),
+                "progress": max(((trophy_item_in(m.raw_data) or {}).get("trophyProgress") or 0) for m in members),
                 "set_index": 1,
             }
         )
@@ -2694,7 +2772,7 @@ def _platinum_for(plats: dict, cand) -> dict | None:
     description that often says which game this is ("Unlock all God of War®
     Trophies"). None when the set has no platinum -- most small PS3-era sets
     and every store-only row."""
-    row = plats.get(_set_id(cand))
+    row = plats.get(_shown_set_id(cand))
     if row is None:
         return None
     return {"name": row.name, "description": row.description, "icon_url": row.icon_url}
@@ -2833,7 +2911,7 @@ def import_review_rows(db: Session, user_id: int, only_keys: list[str] | None = 
     # Every platinum for the sets in play, in one query. Per-row lookups would
     # be ~900 of them for the list view, and the card view asks for five rows
     # at a time -- so this is scoped to the candidates actually being built.
-    set_ids = [sid for sid in (_set_id(c) for c in candidates) if sid]
+    set_ids = [sid for sid in (_shown_set_id(c) for c in candidates) if sid]
     platinums = {
         d.set_id: d
         for d in (
@@ -3002,8 +3080,9 @@ def import_review_rows(db: Session, user_id: int, only_keys: list[str] | None = 
         )
 
         verdict = review_verdict(cand, item)
-        earned = item.get("earnedTrophies") or {}
-        defined = item.get("trophies") or {}
+        trophies = trophy_item_in(item) or item
+        earned = trophies.get("earnedTrophies") or {}
+        defined = trophies.get("trophies") or {}
         platinum = _platinum_for(platinums, cand)
         rows.append(
             {
@@ -3022,7 +3101,7 @@ def import_review_rows(db: Session, user_id: int, only_keys: list[str] | None = 
                 "hero": cand.hero_url or cand.thumbnail_url or (item.get("image") or {}).get("url"),
                 "hero_video": hero_video_for(cand.hero_url),
                 "logo": cand.logo_url,
-                "trophy_progress": item.get("trophyProgress"),
+                "trophy_progress": trophies.get("trophyProgress"),
                 "trophy_earned": sum(v or 0 for v in earned.values()),
                 "trophy_defined": sum(v or 0 for v in defined.values()),
                 # Per-tier, Sony's own order. The feed already carries this and
@@ -3034,7 +3113,7 @@ def import_review_rows(db: Session, user_id: int, only_keys: list[str] | None = 
                     for tier in ("platinum", "gold", "silver", "bronze")
                     if defined.get(tier)
                 ],
-                "trophy_last_updated": (item.get("trophyLastUpdated") or "")[:10],
+                "trophy_last_updated": (trophies.get("trophyLastUpdated") or "")[:10],
                 # The set's platinum (#136) and what IGDB said about the match
                 # -- the two pieces of evidence for "which game is this".
                 "platinum": platinum,
