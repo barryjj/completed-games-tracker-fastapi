@@ -338,6 +338,12 @@ def _import_owned_games(db: Session, user: models.User, games: list[dict]) -> di
             entry.last_played_at = last_played
             entry.updated_at = datetime.datetime.now(datetime.UTC)
             updated += 1
+            # Repair listed games an earlier title match took for DLC or hid.
+            # Enrichment runs once per app, so it won't come back for these.
+            details = (release.raw_data or {}).get("appdetails")
+            if details and (release.game.is_dlc or entry.is_hidden):
+                _reconcile_dlc(release, details)
+                _apply_auto_hide(release, details)
 
     return {"games_added": added, "games_updated": updated, "games_total": len(games)}
 
@@ -345,7 +351,8 @@ def _import_owned_games(db: Session, user: models.User, games: list[dict]) -> di
 def _import_dlc(db: Session, user: models.User, dlc_appids: set[int], app_names: dict[int, str]) -> dict:
     """
     Upsert DLC entries for the given app IDs.
-    - Existing releases: mark game.is_dlc=True; ensure user has a library entry.
+    - Existing releases: mark game.is_dlc=True unless the flag was set by hand;
+      ensure user has a library entry.
     - New releases: create Game (is_dlc=True) + GameRelease + UserLibraryEntry.
     Does NOT commit.
     """
@@ -372,10 +379,8 @@ def _import_dlc(db: Session, user: models.User, dlc_appids: set[int], app_names:
         release = existing_releases.get(appid_str)
 
         if release is not None:
-            if not release.game.is_dlc:
-                release.game.is_dlc = True
-                if not release.game.is_collection_user_set:
-                    release.game.is_collection = False
+            if not release.game.is_dlc and not release.game.is_dlc_user_set:
+                _mark_dlc(release.game)
                 newly_marked += 1
             if release.id not in user_release_ids:
                 db.add(
@@ -779,11 +784,124 @@ def _promote_dlc_children(db: Session, parent_game_id: int, dlc_appids: list[int
             continue
         child_game = child_release.game
         if not child_game.is_dlc_user_set and not child_game.is_dlc:
-            child_game.is_dlc = True
-            if not child_game.is_collection_user_set:
-                child_game.is_collection = False
+            _mark_dlc(child_game)
+            # A pass or pack enriched before its parent was taken for a game.
+            _apply_auto_hide(child_release, (child_release.raw_data or {}).get("appdetails"))
         if not child_game.parent_id_user_set and child_game.parent_id is None:
             child_game.parent_id = parent_game_id
+
+
+def _mark_dlc(game: models.Game) -> None:
+    game.is_dlc = True
+    if not game.is_collection_user_set:
+        game.is_collection = False
+
+
+def _in_games_list(release: models.GameRelease) -> bool:
+    """Whether Steam's own games list (GetOwnedGames) has returned this app.
+    Only that list carries playtime_forever; owned apps found through the
+    store cookies, which is where DLC comes from, never have it."""
+    return "playtime_forever" in (release.raw_data or {})
+
+
+def _reconcile_dlc(release: models.GameRelease, details: dict) -> None:
+    """Set is_dlc from appdetails, in both directions. A hand-set flag wins.
+
+    Steam types some season passes and bundle wrappers as "game", so that type
+    alone isn't believed. Any of these still means DLC:
+      1. parent_id is set: already linked to a base game (keeps the flag).
+      2. appdetails has a fullgame: Steam links it to a base game itself.
+      3. The title reads like an add-on (pass, pack, costume...). Not asked of
+         an app in Steam's games list: DLC isn't listed there, so for those the
+         words are just the name (Costume Quest, Snake Pass).
+    """
+    game = release.game
+    if game.is_dlc_user_set:
+        return
+    app_type = details.get("type", "game")
+    if app_type == "dlc":
+        if not game.is_dlc:
+            _mark_dlc(game)
+        return
+    if app_type != "game":
+        return
+    has_fullgame = bool((details.get("fullgame") or {}).get("appid"))
+    # is_dlc=False leaves only the words that hide anything (beta, friend's pass).
+    reads_like_dlc = _should_auto_hide(game.title, details, is_dlc=not _in_games_list(release))
+    if has_fullgame or reads_like_dlc:
+        if not game.is_dlc:
+            _mark_dlc(game)
+    elif game.parent_id is None:
+        game.is_dlc = False
+
+
+def _apply_auto_hide(release: models.GameRelease, details: dict | None) -> None:
+    """Hide soundtracks, cosmetic packs and the like, and bring back a listed
+    game an earlier title match hid. Never touches a visibility set by hand."""
+    game = release.game
+    hide = _should_auto_hide(game.title, details, game.is_dlc)
+    is_game = not game.is_dlc and (details or {}).get("type") == "game" and _in_games_list(release)
+    for entry in release.library_entries:
+        if entry.is_hidden_user_set:
+            continue
+        if hide:
+            entry.is_hidden = True
+        elif is_game:
+            entry.is_hidden = False
+
+
+def apply_appdetails(db: Session, release: models.GameRelease, details: dict) -> None:
+    """Store a fetched appdetails payload and everything that follows from it.
+    Shared by the enrichment worker and the per-entry refresh. Does NOT commit."""
+    app_type = details.get("type", "game")
+    raw = dict(release.raw_data or {})
+    raw["appdetails"] = details
+    raw["appdetails_type"] = app_type
+    release.raw_data = raw
+
+    game = release.game
+
+    # Title backfill from appdetails. Sync-time fallback when an
+    # appid wasn't in the Steam catalog cache stamps the title as
+    # f"App {appid}" — appdetails has the real name (DLC's "Deluxe
+    # Upgrade Pack" etc.), so use it once we have it. Respect manual
+    # overrides via display_name_user_set.
+    real_name = (details.get("name") or "").strip()
+    if real_name and game.title.startswith("App ") and game.title[4:].strip().isdigit():
+        game.title = real_name
+        if not game.display_name_user_set:
+            cleaned = _clean_title(real_name)
+            game.display_name = cleaned if cleaned != real_name else None
+
+    _reconcile_dlc(release, details)
+
+    # Link DLC to its base game if not already linked — but respect
+    # user override on parent_id.
+    if app_type == "dlc" and game.parent_id is None and not game.parent_id_user_set:
+        fullgame = details.get("fullgame", {})
+        parent_appid = str(fullgame.get("appid", "")).strip()
+        if parent_appid:
+            parent_release = db.query(models.GameRelease).filter_by(source="steam", external_id=parent_appid).first()
+            if parent_release:
+                game.parent_id = parent_release.game_id
+
+    # Push DLC status down to children listed in the parent's dlc[].
+    # Steam returns type=game on some standalone expansions (e.g. DOOM
+    # Eternal: The Ancient Gods) even though the parent lists them as
+    # DLC — so we need to look at the parent side, not just the child.
+    if app_type in ("game", "dlc"):
+        dlc_appids = details.get("dlc") or []
+        if dlc_appids:
+            _promote_dlc_children(db, game.id, dlc_appids)
+
+    _apply_auto_hide(release, details)
+
+    # Use appdetails' header_image URL when available — Steam migrated
+    # some assets (newer DLC especially) to hashed paths on
+    # shared.fastly.steamstatic.com that our legacy constructed
+    # cdn.akamai.steamstatic.com URL doesn't match. appdetails returns
+    # the actual current URL.
+    _sync_header_artwork_from_appdetails(db, release, details)
 
 
 def _fetch_appdetails(appid: int) -> dict | None:
@@ -878,97 +996,7 @@ def enrich_next_batch(db: Session, batch_size: int = 5) -> int:
             time.sleep(_ENRICH_SLEEP_OK)
             continue
 
-        if details is not None:
-            raw = dict(release.raw_data or {})
-            raw["appdetails"] = details
-            raw["appdetails_type"] = details.get("type", "game")
-            release.raw_data = raw
-
-            game = release.game
-            app_type = details.get("type", "game")
-
-            # Title backfill from appdetails. Sync-time fallback when an
-            # appid wasn't in the Steam catalog cache stamps the title as
-            # f"App {appid}" — appdetails has the real name (DLC's "Deluxe
-            # Upgrade Pack" etc.), so use it once we have it. Respect manual
-            # overrides via display_name_user_set.
-            real_name = (details.get("name") or "").strip()
-            if real_name and game.title.startswith("App ") and game.title[4:].strip().isdigit():
-                game.title = real_name
-                if not game.display_name_user_set:
-                    cleaned = _clean_title(real_name)
-                    game.display_name = cleaned if cleaned != real_name else None
-
-            # is_dlc reconciliation in BOTH directions:
-            #   appdetails type=dlc  + is_dlc=False → promote True
-            #   appdetails type=game + is_dlc=True  → demote False
-            # Either direction respects is_dlc_user_set so manual overrides win.
-            if not game.is_dlc_user_set:
-                if app_type == "dlc" and not game.is_dlc:
-                    game.is_dlc = True
-                    if not game.is_collection_user_set:
-                        game.is_collection = False
-                elif app_type == "game" and game.is_dlc:
-                    # Steam sometimes tags season passes and bundle wrappers as
-                    # type=game even though they are not completable games.
-                    # Three signals mean "definitely DLC, don't demote":
-                    #   1. game.parent_id set → already resolved to a parent in
-                    #      our DB; strongest signal, beats the appdetails type.
-                    #   2. appdetails has a fullgame object → Steam itself links
-                    #      it to a parent game.
-                    #   3. Title matches auto-hide patterns (pass, pack, etc.)
-                    #      → purchase wrapper Steam mislabels as a game.
-                    # Otherwise trust appdetails when it says "game".
-                    has_parent = game.parent_id is not None
-                    has_fullgame = bool((details.get("fullgame") or {}).get("appid"))
-                    looks_like_dlc = _should_auto_hide(game.title, details, is_dlc=True)
-                    if not has_parent and not has_fullgame and not looks_like_dlc:
-                        game.is_dlc = False
-                elif app_type == "game" and not game.is_dlc:
-                    # Re-promote entries previously demoted before the guard
-                    # above existed. If fullgame is present or the title matches
-                    # auto-hide patterns, Steam mislabelled this — flip it back
-                    # to DLC so auto-hide can fire.
-                    has_fullgame = bool((details.get("fullgame") or {}).get("appid"))
-                    looks_like_dlc = _should_auto_hide(game.title, details, is_dlc=True)
-                    if has_fullgame or looks_like_dlc:
-                        game.is_dlc = True
-                        if not game.is_collection_user_set:
-                            game.is_collection = False
-
-            # Link DLC to its base game if not already linked — but respect
-            # user override on parent_id.
-            if app_type == "dlc" and game.parent_id is None and not game.parent_id_user_set:
-                fullgame = details.get("fullgame", {})
-                parent_appid = str(fullgame.get("appid", "")).strip()
-                if parent_appid:
-                    parent_release = db.query(models.GameRelease).filter_by(source="steam", external_id=parent_appid).first()
-                    if parent_release:
-                        game.parent_id = parent_release.game_id
-
-            # Push DLC status down to children listed in the parent's dlc[].
-            # Steam returns type=game on some standalone expansions (e.g. DOOM
-            # Eternal: The Ancient Gods) even though the parent lists them as
-            # DLC — so we need to look at the parent side, not just the child.
-            if app_type in ("game", "dlc"):
-                dlc_appids = details.get("dlc") or []
-                if dlc_appids:
-                    _promote_dlc_children(db, game.id, dlc_appids)
-
-            # Auto-hide soundtracks / artbooks / cosmetic packs etc.
-            # GATED on is_dlc=True — games are never auto-hidden.
-            if _should_auto_hide(game.title, details, game.is_dlc):
-                for entry in release.library_entries:
-                    if not entry.is_hidden and not entry.is_hidden_user_set:
-                        entry.is_hidden = True
-
-            # Use appdetails' header_image URL when available — Steam migrated
-            # some assets (newer DLC especially) to hashed paths on
-            # shared.fastly.steamstatic.com that our legacy constructed
-            # cdn.akamai.steamstatic.com URL doesn't match. appdetails returns
-            # the actual current URL.
-            _sync_header_artwork_from_appdetails(db, release, details)
-
+        apply_appdetails(db, release, details)
         release.metadata_fetched_at = now
         db.commit()
         time.sleep(_ENRICH_SLEEP_OK)
@@ -1109,69 +1137,3 @@ def _artwork_pending_count(db: Session) -> int:
         )
         .count()
     )
-
-
-def sync_dlc_flags(db: Session, user: models.User) -> dict:
-    """
-    Legacy DLC detection via appdetails — one API call per game.
-    Fallback for users without browser cookies. Slow for large libraries.
-    """
-    releases_to_check = (
-        db.query(models.GameRelease)
-        .join(models.UserLibraryEntry)
-        .join(models.Game)
-        .filter(
-            models.UserLibraryEntry.user_id == user.id,
-            models.GameRelease.source == "steam",
-            models.Game.is_dlc == False,
-        )
-        .all()
-    )
-
-    checked = 0
-    found_dlc = 0
-    linked = 0
-
-    for release in releases_to_check:
-        if (release.raw_data or {}).get("appdetails_type"):
-            checked += 1
-            continue
-        if not release.external_id:
-            continue
-
-        try:
-            details = _fetch_appdetails(int(release.external_id))
-        except Exception as e:
-            logger.warning("appdetails fetch failed for appid %s: %s", release.external_id, e)
-            time.sleep(_ENRICH_SLEEP_OK)
-            continue
-        time.sleep(_ENRICH_SLEEP_OK)
-
-        if details is None:
-            continue
-
-        app_type = details.get("type", "game")
-
-        raw = dict(release.raw_data or {})
-        raw["appdetails_type"] = app_type
-        release.raw_data = raw
-        checked += 1
-
-        if app_type != "dlc":
-            continue
-
-        game = release.game
-        game.is_dlc = True
-        found_dlc += 1
-
-        fullgame = details.get("fullgame", {})
-        parent_appid = str(fullgame.get("appid", "")).strip()
-        if parent_appid:
-            parent_release = db.query(models.GameRelease).filter_by(source="steam", external_id=parent_appid).first()
-            if parent_release:
-                game.parent_id = parent_release.game_id
-                linked += 1
-
-    user.steam_last_dlc_synced_at = datetime.datetime.now(datetime.UTC)
-    db.commit()
-    return {"checked": checked, "found_dlc": found_dlc, "linked": linked}

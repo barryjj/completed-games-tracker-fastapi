@@ -1478,7 +1478,7 @@ def _import_one(db: Session, user: models.User, item: dict, platform_id: int, re
             game = existing_game
             if not game.display_name_user_set and game.display_name is None and cleaned != title:
                 game.display_name = cleaned
-            if item.get("igdbBundle") and not game.is_dlc:
+            if item.get("igdbBundle") and not game.is_dlc and not game.is_collection_user_set:
                 game.is_collection = True
         else:
             game = models.Game(

@@ -1248,6 +1248,114 @@ def test_enrichment_promotes_dlc_children_via_parent_dlc_array(db_session):
     assert child2.parent_id == parent_game.id
 
 
+def _steam_entry(db, user, appid, title, *, listed, details=None, hidden=False, **game_fields):
+    """An owned Steam app. `listed` = it came from GetOwnedGames (has playtime)."""
+    game = models.Game(title=title, **game_fields)
+    db.add(game)
+    db.flush()
+    raw: dict = {"playtime_forever": 0} if listed else {}
+    if details:
+        raw["appdetails"] = details
+    release = models.GameRelease(game_id=game.id, platform="Steam", source="steam", external_id=str(appid), raw_data=raw)
+    db.add(release)
+    db.flush()
+    entry = models.UserLibraryEntry(user_id=user.id, release_id=release.id, import_source="steam_import", is_hidden=hidden)
+    db.add(entry)
+    db.commit()
+    return entry
+
+
+def _dlc_rule_user(db):
+    user = models.User(name="t", username="t", password_hash="x", api_token="tok-dlc-rule")
+    db.add(user)
+    db.commit()
+    return user
+
+
+def _state(entry):
+    return entry.release.game.is_dlc, entry.is_hidden
+
+
+def test_a_game_in_steams_list_is_not_dlc_for_its_title(db_session):
+    """ "Costume", "Pass" and "Pack" are just words when Steam lists the app as
+    a game. DLC is never believed to be one, and a beta still hides."""
+    from backend import steam
+
+    user = _dlc_rule_user(db_session)
+    expected = {}
+    for i, (title, listed, details, want) in enumerate(
+        [
+            ("Costume Quest", True, {"type": "game"}, (False, False)),
+            ("Snake Pass", True, {"type": "game"}, (False, False)),
+            ("The Jackbox Party Pack 3", True, {"type": "game"}, (False, False)),
+            # Not in the list: the words still count.
+            ("DOOM Eternal Year One Pass", False, {"type": "game"}, (True, True)),
+            # Listed, but Steam ties it to another game or types it as DLC.
+            ("Some Game - Season Pass", True, {"type": "game", "fullgame": {"appid": "1"}}, (True, True)),
+            ("Some Game - Hero Costume", True, {"type": "dlc"}, (True, True)),
+            ("The Dark Pictures - Friend's Pass", True, {"type": "game"}, (True, True)),
+            ("Some Game Closed Beta", True, {"type": "game"}, (True, True)),
+        ]
+    ):
+        # Every one starts as the DLC an earlier import took it for.
+        entry = _steam_entry(db_session, user, 100 + i, title, listed=listed, is_dlc=True)
+        steam.apply_appdetails(db_session, entry.release, details)
+        expected[title] = (_state(entry), want)
+    assert {t: got for t, (got, _) in expected.items()} == {t: want for t, (_, want) in expected.items()}
+
+
+def test_a_pass_enriched_before_its_parent_is_hidden_once_the_parent_claims_it(db_session):
+    from backend import steam
+
+    user = _dlc_rule_user(db_session)
+    season = _steam_entry(db_session, user, 201, "Some Game Season Pass", listed=True)
+    parent = _steam_entry(db_session, user, 200, "Some Game", listed=True)
+    steam.apply_appdetails(db_session, season.release, {"type": "game"})
+    assert _state(season) == (False, False)
+    steam.apply_appdetails(db_session, parent.release, {"type": "game", "dlc": [201]})
+    assert _state(season) == (True, True)
+    assert season.release.game.parent_id == parent.release.game_id
+
+
+def test_the_next_sync_repairs_games_hidden_for_their_title(db_session):
+    """Enrichment never returns to an app it has done, so the sync itself puts
+    right what the title match got wrong, and leaves hand edits alone."""
+    from backend import steam
+
+    user = _dlc_rule_user(db_session)
+    game = {"type": "game"}
+    wrong = _steam_entry(db_session, user, 1, "Snake Pass", listed=True, details=game, hidden=True, is_dlc=True)
+    # Costume Quest: DLC already unticked by hand, still hidden by the rule.
+    unticked = _steam_entry(db_session, user, 2, "Costume Quest", listed=True, details=game, hidden=True, is_dlc_user_set=True)
+    hidden_by_hand = _steam_entry(db_session, user, 3, "Tribal Pass", listed=True, details=game, hidden=True, is_dlc=True)
+    hidden_by_hand.is_hidden_user_set = True
+    dlc_by_hand = _steam_entry(db_session, user, 4, "Bonus Pack", listed=True, details=game, hidden=True, is_dlc=True, is_dlc_user_set=True)
+    real_dlc = _steam_entry(db_session, user, 5, "Hero Costume", listed=True, details={"type": "dlc"}, hidden=True, is_dlc=True)
+    db_session.commit()
+
+    entries = [wrong, unticked, hidden_by_hand, dlc_by_hand, real_dlc]
+    steam._import_owned_games(
+        db_session,
+        user,
+        [{"appid": int(e.release.external_id or 0), "name": e.release.game.title, "playtime_forever": 0} for e in entries],
+    )
+    db_session.commit()
+    db_session.expire_all()
+    assert [_state(e) for e in entries] == [(False, False), (False, False), (False, True), (True, True), (True, True)]
+
+
+def test_dlc_import_keeps_a_hand_unticked_flag(db_session):
+    from backend import steam
+
+    user = _dlc_rule_user(db_session)
+    by_hand = _steam_entry(db_session, user, 10, "Standalone Thing", listed=False, is_dlc=False, is_dlc_user_set=True)
+    untouched = _steam_entry(db_session, user, 11, "Other Thing", listed=False, is_dlc=False)
+    result = steam._import_dlc(db_session, user, {10, 11}, {})
+    assert by_hand.release.game.is_dlc is False
+    assert untouched.release.game.is_dlc is True
+    assert result["dlc_marked"] == 1
+
+
 # ─── Steam OpenID ─────────────────────────────────────────────────────────
 
 

@@ -1078,68 +1078,7 @@ def refresh_entry_metadata(
     # Apply the same post-fetch logic the worker uses.
     game = release.game
     if details is not None:
-        raw = dict(release.raw_data or {})
-        raw["appdetails"] = details
-        raw["appdetails_type"] = details.get("type", "game")
-        release.raw_data = raw
-
-        app_type = details.get("type", "game")
-
-        # Title backfill — same as enrich_next_batch. Replaces the
-        # "App {appid}" placeholder when the sync couldn't find the appid in
-        # the catalog cache. Respects manual display_name edits.
-        real_name = (details.get("name") or "").strip()
-        if real_name and game.title.startswith("App ") and game.title[4:].strip().isdigit():
-            game.title = real_name
-            if not game.display_name_user_set:
-                cleaned = _steam._clean_title(real_name)
-                game.display_name = cleaned if cleaned != real_name else None
-
-        if not game.is_dlc_user_set:
-            if app_type == "dlc" and not game.is_dlc:
-                game.is_dlc = True
-            elif app_type == "game" and game.is_dlc:
-                # Don't demote if any of these signals say it's attached content:
-                #   1. game.parent_id → already resolved DB link, strongest signal
-                #   2. fullgame in appdetails → Steam links it to a parent game
-                #   3. Title matches auto-hide patterns → purchase wrapper
-                has_parent = game.parent_id is not None
-                has_fullgame = bool((details.get("fullgame") or {}).get("appid"))
-                looks_like_dlc = _steam._should_auto_hide(game.title, details, is_dlc=True)
-                if not has_parent and not has_fullgame and not looks_like_dlc:
-                    game.is_dlc = False
-            elif app_type == "game" and not game.is_dlc:
-                # Re-promote entries previously demoted before the guard above
-                # existed — catches season passes already sitting at is_dlc=False.
-                has_fullgame = bool((details.get("fullgame") or {}).get("appid"))
-                looks_like_dlc = _steam._should_auto_hide(game.title, details, is_dlc=True)
-                if has_fullgame or looks_like_dlc:
-                    game.is_dlc = True
-
-        if app_type == "dlc" and game.parent_id is None and not game.parent_id_user_set:
-            fullgame = details.get("fullgame", {})
-            parent_appid = str(fullgame.get("appid", "")).strip()
-            if parent_appid:
-                parent_release = db.query(models.GameRelease).filter_by(source="steam", external_id=parent_appid).first()
-                if parent_release:
-                    game.parent_id = parent_release.game_id
-
-        # Push DLC status to children listed in the parent's dlc[] array.
-        # Covers standalone expansions Steam tags as type=game on the child
-        # but correctly lists under the parent (e.g. DOOM Eternal: The Ancient Gods).
-        if app_type == "game":
-            dlc_appids = details.get("dlc") or []
-            if dlc_appids:
-                _steam._promote_dlc_children(db, game.id, dlc_appids)
-
-        if _steam._should_auto_hide(game.title, details, game.is_dlc):
-            if not entry.is_hidden and not entry.is_hidden_user_set:
-                entry.is_hidden = True
-
-        # Pull the canonical header image URL from appdetails — covers the
-        # case where Steam serves the asset from a hashed path our legacy
-        # constructed CDN URL doesn't match (common on newer DLC).
-        _steam._sync_header_artwork_from_appdetails(db, release, details)
+        _steam.apply_appdetails(db, release, details)
 
     release.metadata_fetched_at = datetime.datetime.now(datetime.UTC)
     db.commit()

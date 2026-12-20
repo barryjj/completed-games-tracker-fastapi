@@ -1232,28 +1232,6 @@ def backfill_collection_flags(
     )
 
 
-@router.post("/steam/sync-dlc")
-def steam_sync_dlc(
-    request: Request,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(get_web_user),
-):
-    try:
-        result = steam.sync_dlc_flags(db, current_user)
-    except Exception as e:
-        return templates.TemplateResponse(
-            request=request,
-            name="partials/integrations_flash.html",
-            context={"error": str(e)},
-        )
-    msg = f"Checked {result['checked']} apps — found {result['found_dlc']} DLC, linked {result['linked']} to base games."
-    return templates.TemplateResponse(
-        request=request,
-        name="partials/integrations_flash.html",
-        context={"message": msg},
-    )
-
-
 @router.get("/steam/enrichment-status")
 def steam_enrichment_status(
     request: Request,

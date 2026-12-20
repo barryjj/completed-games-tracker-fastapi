@@ -8211,6 +8211,20 @@ def test_confirming_a_bundle_match_creates_a_collection(db_session):
     assert game.is_collection
 
 
+@pytest.mark.parametrize("by_hand", [True, False])
+def test_a_bundle_match_keeps_a_collection_flag_set_by_hand(db_session, by_hand):
+    _seed_platforms(db_session)
+    user = _user(db_session, "bundle-hand")
+    game = models.Game(title="Overcooked!", igdb_id=555, is_collection=False, is_collection_user_set=by_hand)
+    db_session.add(game)
+    db_session.commit()
+    ps5 = models.resolve_platform_id(db_session, "PS5")
+    assert ps5 is not None
+    item = {"titleId": "PPSA01529_00", "name": "Overcooked!", "displayName": "Overcooked!", "platform": "PS5"}
+    assert psn._import_one(db_session, user, {**item, "igdbId": 555, "igdbBundle": True}, ps5) == "added"
+    assert game.is_collection is not by_hand
+
+
 def test_a_confirm_that_creates_nothing_leaves_the_row_in_the_queue(client, db_session):
     """Sam & Max: every episode set resolves to the season's IGDB id. Once one
     has PS3, the next creates nothing -- and was marked confirmed anyway."""
