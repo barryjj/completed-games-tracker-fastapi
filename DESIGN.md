@@ -92,7 +92,7 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   Steam unlocks pushed every trophy off it. Widget pin/customize is restructure phase 3.
 
 - **Tools** (`/tools`) — recurring operations as `.cgt-tool-card` cards: Steam sync, match
-  review, spreadsheet import, artwork. The yellow pending-matches badge lives on the Tools
+  review, hidden games, spreadsheet import, artwork. The yellow pending-matches badge lives on the Tools
   nav link. Anything the user *does* on a schedule belongs here.
 - **Settings** (`/settings`) — gear icon. Grouped left nav (`.cgt-settings-nav`, NOT tabs):
   *Account* (Profile / Security / Appearance) + *Configuration* (Platforms, Integrations,
@@ -501,6 +501,19 @@ never a "done" row that retires itself later, which moved the table twice per
 click. If the request fails the rows come back with an error toast; a 404
 means already dealt with, so they stay gone. Card stacks keep their own
 dealing animation and don't use this.
+
+Hidden games (`/tools/hidden`) is the exception: a decided row stays where it
+is, as one line saying what happened with an **Undo**. It never retires itself,
+so nothing moves, and the rest of its group or card isn't touched. It's gone the
+next time the page loads.
+
+### Hidden games: art on the group, not the row
+Entries sit under their base game, and the game's wide header (`cover_h`, the
+one shape nearly every game has) goes on the group's header once. Rows are text,
+with the base game's name dropped from the front. Only an entry with no base
+game carries its own small image. A card is one group (one entry, if it has no
+base game), as tall as its rows with the art at a fixed size, so nothing
+stretches. The card stack is the shared one (`cgtPlaceCards`).
 
 ### Long-list pages: actions go in the sticky footer
 

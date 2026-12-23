@@ -217,7 +217,16 @@ async def _no_store_html(request, call_next):
 
 
 # Import and register the pages router after app is created to avoid circular imports
-from . import integrations, pages, pages_account, pages_completions, pages_import, pages_library, pages_match_review  # noqa: E402
+from . import (  # noqa: E402
+    integrations,
+    pages,
+    pages_account,
+    pages_completions,
+    pages_hidden,
+    pages_import,
+    pages_library,
+    pages_match_review,
+)
 
 # Share the static cache-bust version across every Jinja2Templates instance so
 # {{ static_version }} works in base.html no matter which router rendered the page.
@@ -230,6 +239,7 @@ for _t in (templates, pages.templates, integrations.templates):
 app.include_router(pages.router)
 app.include_router(pages_match_review.router)
 app.include_router(pages_import.router)
+app.include_router(pages_hidden.router)
 app.include_router(pages_completions.router)
 app.include_router(pages_account.router)
 app.include_router(pages_library.router)

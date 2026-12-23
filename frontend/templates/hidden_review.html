@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% from "partials/_select_toggle.html" import select_toggle %}
+{% block title %}Hidden games{% endblock %}
+
+{% block content %}
+<div class="mb-3">
+  <h4 class="mb-0">Hidden games</h4>
+  <p class="text-secondary small mb-0">
+    {% if tab == "worth" %}Hidden automatically, but these might be something you&rsquo;d play. Keep one hidden and it won&rsquo;t be asked about again.
+    {% else %}Everything kept out of your library and the completion search.{% endif %}
+  </p>
+</div>
+
+<div class="btn-group btn-group-sm mb-3" role="group">
+  <a class="btn btn-surface{% if tab == 'worth' %} active{% endif %}" href="/tools/hidden">Worth checking <span class="badge bg-secondary ms-1" id="hid-count-worth">{{ "{:,}".format(counts.worth) }}</span></a>
+  <a class="btn btn-surface{% if tab == 'all' %} active{% endif %}" href="/tools/hidden?tab=all">Everything hidden <span class="badge bg-secondary ms-1" id="hid-count-all">{{ "{:,}".format(counts.all) }}</span></a>
+</div>
+
+<form id="hid-filters" class="d-flex align-items-center gap-2 flex-wrap mb-3"
+      hx-get="/tools/hidden" hx-target="#hid-content" hx-swap="innerHTML" hx-push-url="true"
+      hx-trigger="submit, change from:#hid-why, input changed delay:300ms from:#hid-search">
+  <input type="hidden" name="tab" value="{{ tab }}">
+  <div class="btn-group btn-group-sm cgt-view-group" role="group">
+    {% if tab == "worth" %}
+    <a class="btn btn-surface cgt-view-btn{% if view == 'list' %} active{% endif %}" href="/tools/hidden?view=list" title="List view">&equiv;</a>
+    <a class="btn btn-surface cgt-view-btn{% if view == 'card' %} active{% endif %}" href="/tools/hidden?view=card" title="Card view">&#9638;</a>
+    {% endif %}
+    {{ select_toggle("hid-select-toggle", "hidToggleSelect()", hidden=(view != 'list')) }}
+  </div>
+  {% if tab == "all" %}
+  <select id="hid-why" name="why" class="form-select form-select-sm w-auto" aria-label="Why it was hidden">
+    <option value="">Everything named</option>
+    {% for key, label in whys.items() %}
+    <option value="{{ key }}"{% if why == key %} selected{% endif %}>{{ label }} ({{ "{:,}".format(counts.whys[key]) }})</option>
+    {% endfor %}
+  </select>
+  {% endif %}
+  <input id="hid-search" name="q" type="search" class="form-control form-control-sm" style="max-width:220px"
+         placeholder="Search title&hellip;" value="{{ q }}" autocomplete="off">
+</form>
+
+<div id="hid-content">{% include "partials/_hidden_content.html" %}</div>
+
+<div class="cgt-sticky-actions">
+  <div id="hid-bulk-bar" class="d-flex align-items-center gap-2 me-auto" hidden>
+    <span class="small text-secondary"><span id="hid-bulk-count">0</span> selected</span>
+    <button type="button" class="btn btn-sm btn-surface" onclick="hidSelectAll()">Select all</button>
+    <button type="button" class="btn btn-sm btn-primary" data-hid-bulk disabled hx-post="/tools/hidden/decide" hx-swap="none"
+            hx-vals='js:{ids: hidChecked(), action: "show"}'>Show selected</button>
+    <button type="button" class="btn btn-sm btn-surface" data-hid-bulk disabled hx-post="/tools/hidden/decide" hx-swap="none"
+            hx-vals='js:{ids: hidChecked(), action: "keep"}'>Keep selected hidden</button>
+  </div>
+  <button type="button" id="hid-back-to-top" class="btn btn-surface btn-sm"
+          onclick="window.scrollTo({top:0,behavior:'smooth'})" hidden>&uarr;</button>
+</div>
+
+<script>
+(function () {
+  var content = document.getElementById('hid-content');
+  var pos = 0, advance = null;
+
+  function all(sel, root) { return Array.from((root || content).querySelectorAll(sel)); }
+  // A card holds its rows; in the list they follow their header and name it.
+  function rowsOf(key) {
+    var card = content.querySelector('.cgt-hid-card[data-hid-group="' + key + '"]');
+    return card ? all('.cgt-hid-row', card) : all('.cgt-hid-row[data-group="' + key + '"]');
+  }
+  function isOpen(row) { return row.dataset.state === 'open'; }
+
+  window.hidIds = function (key, open) {
+    return rowsOf(key).filter(function (r) { return isOpen(r) === open; }).map(function (r) { return r.dataset.id; }).join(',');
+  };
+
+  // Group counts and buttons follow from the rows on screen.
+  function hidSync() {
+    all('[data-hid-group]').forEach(function (g) {
+      var rows = rowsOf(g.dataset.hidGroup), open = rows.filter(isOpen).length;
+      var left = g.querySelector('[data-hid-left]');
+      if (left) {
+        left.textContent = !open ? 'All decided'
+          : open === rows.length ? open + ' to check' : open + ' of ' + rows.length + ' to check';
+      }
+      all('[data-hid-actions] [data-when]', g).forEach(function (b) {
+        b.hidden = b.dataset.when === 'open' ? open < 2 : !(open === 0 && rows.length > 1);
+      });
+    });
+    hidBulkSync();
+  }
+
+  // ── Cards ─────────────────────────────────────────────────────────────
+  function cards() { return all('.cgt-hid-card'); }
+  function place() {
+    var list = cards(), stack = document.getElementById('hid-stack');
+    if (!stack || !list.length) return;
+    pos = Math.max(0, Math.min(pos, list.length - 1));
+    cgtPlaceCards(list, pos);
+    // Cards are as tall as their rows. The pile takes the top card's height, or
+    // a ten-row card already dealt with would hang out below a two-row one.
+    list[pos].style.height = '';
+    var h = list[pos].offsetHeight;
+    list.forEach(function (c, i) { if (i !== pos) c.style.height = h + 'px'; });
+    stack.style.height = h + 'px';
+  }
+  window.hidGo = function (dir) { clearTimeout(advance); pos += dir; place(); };
+
+  // The last row decided moves on by itself, after long enough to undo.
+  function maybeAdvance() {
+    clearTimeout(advance);
+    var list = cards(), card = list[pos];
+    if (!card || pos >= list.length - 1 || all('.cgt-hid-row', card).some(isOpen)) return;
+    advance = setTimeout(function () { hidGo(1); }, 1200);
+  }
+
+  document.body.addEventListener('htmx:afterRequest', function (e) {
+    var path = e.detail.pathInfo && e.detail.pathInfo.requestPath;
+    if (path !== '/tools/hidden/decide') return;
+    if (!e.detail.successful) { cgtToast('That didn\u2019t go through. Nothing was changed.', 'error'); return; }
+    hidSync(); place(); maybeAdvance();
+  });
+  content.addEventListener('htmx:afterSettle', function (e) {
+    if (e.target === content) { clearTimeout(advance); pos = 0; }
+    hidSync(); place();
+  });
+
+  // ── Select rows (list only) ───────────────────────────────────────────
+  // The mode is a class on #hid-content, which every refresh fills and none
+  // replaces, so a search or a batch leaves it on.
+  window.hidToggleSelect = function () {
+    var on = content.classList.toggle('cgt-hid-selecting');
+    var toggle = document.getElementById('hid-select-toggle');
+    toggle.classList.toggle('active', on);
+    toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+    document.getElementById('hid-bulk-bar').hidden = !on;
+    if (!on) all('.cgt-hid-check:checked').forEach(function (c) { c.checked = false; });
+    hidBulkSync();
+  };
+  window.hidChecked = function () { return all('.cgt-hid-check:checked').map(function (c) { return c.value; }).join(','); };
+  window.hidSelectAll = function () { all('.cgt-hid-check').forEach(function (c) { c.checked = true; }); hidBulkSync(); };
+  window.hidBulkSync = function () {
+    var n = all('.cgt-hid-check:checked').length;
+    document.getElementById('hid-bulk-count').textContent = n;
+    document.querySelectorAll('[data-hid-bulk]').forEach(function (b) { b.disabled = !n; });
+  };
+
+  // app.js is deferred, so the shared card code exists only from here on.
+  document.addEventListener('DOMContentLoaded', place);
+  window.addEventListener('resize', place);
+  var top = document.getElementById('hid-back-to-top');
+  window.addEventListener('scroll', function () { top.hidden = window.scrollY < 300; }, { passive: true });
+})();
+</script>
+{% endblock %}

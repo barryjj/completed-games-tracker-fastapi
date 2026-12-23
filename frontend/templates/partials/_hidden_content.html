@@ -1,0 +1,13 @@
+{% if not groups %}
+<div class="cgt-detail-block">
+  <p class="text-secondary mb-0"><em>
+    {%- if q %}Nothing matches &ldquo;{{ q }}&rdquo;.
+    {%- elif tab == "worth" %}Nothing to check. Anything auto-hide may have got wrong shows up here after a sync.
+    {%- else %}Nothing hidden here.{% endif -%}
+  </em></p>
+</div>
+{% elif view == "card" %}
+{% include "partials/_hidden_cards.html" %}
+{% else %}
+<div class="cgt-hid-list">{% include "partials/_hidden_groups.html" %}</div>
+{% endif %}

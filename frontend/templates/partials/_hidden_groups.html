@@ -1,0 +1,20 @@
+{# The list: a header per base game carrying the art, then its rows. Flat rather
+   than nested, so a group split across two loads needs no stitching. #}
+{% for g in groups %}
+{% if not (loop.first and continues) %}
+<div class="cgt-hid-head" data-hid-group="{{ g.key }}">
+  {% if not g.alone %}
+  <span class="cgt-hid-art">{% if g.art %}<img src="{{ g.art }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
+  {% endif %}
+  <span class="cgt-hid-head__text">
+    <span class="fw-semibold">{{ g.title }}</span>
+    {% if tab == "worth" %}<span class="text-secondary small" data-hid-left>{{ g.rows|length }} to check</span>{% endif %}
+  </span>
+  {% if tab == "worth" and not g.alone %}{% include "partials/_hidden_group_buttons.html" %}{% endif %}
+</div>
+{% endif %}
+{% for r in g.rows %}{% include "partials/_hidden_row.html" %}{% endfor %}
+{% endfor %}
+{% if more_url %}
+<div class="cgt-hid-more" hx-get="{{ more_url }}" hx-trigger="revealed" hx-swap="outerHTML">Loading&hellip;</div>
+{% endif %}

@@ -1,0 +1,364 @@
+"""Hidden games: what auto-hide put away, and the few it may have got wrong.
+
+Auto-hide keeps things that aren't games (soundtracks, costumes, passes) out of
+the library and the completion search. It works from titles, so now and then it
+hides something you'd play. This page asks one question per entry -- is this
+something you'd play? -- and records the answer in is_hidden_user_set, which
+auto-hide never overrides.
+
+Nothing here is specific to Steam. Steam is simply the only source that
+auto-hides anything today.
+"""
+
+import re
+from collections import Counter
+from dataclasses import dataclass
+from types import SimpleNamespace
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import Response
+from sqlalchemy import func
+from sqlalchemy.orm import Session, aliased, joinedload, selectinload
+
+from . import models
+from .models import get_db
+from .pages_common import _base_ctx, _grid_cover_url, _playtime_human, _resolve_view_mode, get_web_user, templates
+
+router = APIRouter()
+
+_PAGE_SIZE = 100
+
+# Why an entry was hidden, in the order they're tested: each entry is exactly
+# one of these, and whatever fits nothing else is a pack.
+WHYS = {
+    "packs": "Packs and passes",
+    "skins": "Costumes and skins",
+    "sound": "Soundtracks and art books",
+    "video": "Videos",
+    "beta": "Betas and demos",
+    "unnamed": "Unnamed",
+}
+_UNNAMED_RE = re.compile(r"^App \d+$")
+_BETA_RE = re.compile(r"\bbeta\b|\bpublic\s+test\b|\bdemo\b", re.IGNORECASE)
+_SOUND_RE = re.compile(r"soundtrack|\bost\b|original\s+sound|art\s*book|wallpaper", re.IGNORECASE)
+_SKIN_RE = re.compile(r"skin|costume|outfit|cosmetic|emote|avatar|customi[sz]ation", re.IGNORECASE)
+
+# A pack whose name says there's something to play in it.
+_PLAYABLE_RE = re.compile(
+    r"\b(expansions?|missions?|(level|adventure)\s+packs?|campaigns?|story|chapters?|quests?)\b",
+    re.IGNORECASE,
+)
+_PACK_RE = re.compile(r"\bpacks?\b", re.IGNORECASE)
+# Never worth asking about: what a pass unlocks has entries of its own.
+_PASS_RE = re.compile(r"\bpass\b", re.IGNORECASE)
+
+
+@dataclass
+class HiddenRow:
+    id: int
+    title: str
+    name: str  # the title without its base game's name in front
+    why: str
+    note: str
+    group: int  # the base game's id; 0 when there isn't one
+    group_title: str
+    by_hand: bool
+    worth: bool
+    state: str = "open"  # open | shown | kept -- the last two only right after a click
+    was: str = "auto"  # auto | hand -- what Undo puts back
+    thumb: str | None = None
+
+    @property
+    def sort_key(self) -> tuple:
+        return (self.group == 0, self.group_title.casefold(), self.group, self.title.casefold(), self.id)
+
+
+def _short_name(title: str, base: str) -> str:
+    """ "Dinosaur Hunt - Guns Expansion Pack" under Dinosaur Hunt is just
+    "Guns Expansion Pack"."""
+    if not base or not title.casefold().startswith(base.casefold()):
+        return title
+    rest = title[len(base) :]
+    if rest[:1].isalnum():
+        return title  # "Portal" and "Portal2 Pack": a longer word, not a prefix
+    return rest.strip(" -–—:|,") or title
+
+
+def _why(title: str, app_type: str) -> str:
+    if _UNNAMED_RE.match(title):
+        return "unnamed"
+    if app_type in ("beta", "demo") or _BETA_RE.search(title):
+        return "beta"
+    if app_type in ("video", "episode"):
+        return "video"
+    if app_type == "music" or _SOUND_RE.search(title):
+        return "sound"
+    return "skins" if _SKIN_RE.search(title) else "packs"
+
+
+def _worth_checking(title: str, name: str, why: str, app_type: str, playtime: int) -> bool:
+    if _PASS_RE.search(title):
+        return False
+    if app_type == "game" or playtime:
+        return True
+    # On the short name: in "Ruined King: A League of Legends Story - Starter
+    # Pack", the word "Story" is the base game's.
+    return why in ("packs", "skins") and bool(_PACK_RE.search(name) and _PLAYABLE_RE.search(name))
+
+
+def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | None = None) -> list[HiddenRow]:
+    """Hidden entries in display order, or exactly `ids` whether hidden or not.
+
+    Columns rather than objects: this runs over every hidden entry for a count,
+    and raw_data is large."""
+    parent = aliased(models.Game)
+    query = (
+        db.query(
+            models.UserLibraryEntry.id,
+            models.UserLibraryEntry.playtime_minutes,
+            models.UserLibraryEntry.is_hidden_user_set,
+            models.Game.title,
+            models.Game.display_name,
+            parent.id,
+            parent.title,
+            parent.display_name,
+            func.json_extract(models.GameRelease.raw_data, "$.appdetails.type"),
+        )
+        .select_from(models.UserLibraryEntry)
+        .join(models.GameRelease, models.UserLibraryEntry.release_id == models.GameRelease.id)
+        .join(models.Game, models.GameRelease.game_id == models.Game.id)
+        .outerjoin(parent, models.Game.parent_id == parent.id)
+        .filter(models.UserLibraryEntry.user_id == user.id)
+    )
+    if ids is not None:
+        query = query.filter(models.UserLibraryEntry.id.in_(ids))
+    else:
+        query = query.filter(models.UserLibraryEntry.is_hidden.is_(True))
+    if q.strip():
+        query = query.filter(models.title_search(q.strip(), models.Game.title, models.Game.display_name, parent.title, parent.display_name))
+
+    rows = []
+    for entry_id, playtime, by_hand, raw_title, display, parent_id, parent_title, parent_display, app_type in query:
+        title = display or raw_title or ""
+        base = parent_display or parent_title or ""
+        name = _short_name(title, base)
+        app_type = app_type or ""
+        why = _why(title, app_type)
+        note = [WHYS[why]]
+        if by_hand:
+            note = ["Hidden by you"]
+        elif app_type == "game":
+            note.append("Steam lists it as a game")
+        if playtime:
+            note.append(f"{_playtime_human(playtime)} played")
+        rows.append(
+            HiddenRow(
+                id=entry_id,
+                title=title,
+                name=name,
+                why=why,
+                note=" · ".join(note),
+                group=parent_id or 0,
+                group_title=base,
+                by_hand=by_hand,
+                worth=not by_hand and _worth_checking(title, name, why, app_type, playtime or 0),
+                was="hand" if by_hand else "auto",
+            )
+        )
+    rows.sort(key=lambda r: r.sort_key)
+    return rows
+
+
+def hidden_counts(db: Session, user: models.User) -> dict:
+    """How many are worth checking, how many are hidden, and how many of each
+    kind: for the tabs, the filter, and the Tools and Home cards."""
+    rows = _load_rows(db, user)
+    whys = Counter(r.why for r in rows)
+    return {"worth": sum(r.worth for r in rows), "all": len(rows), "whys": {k: whys[k] for k in WHYS}}
+
+
+def _add_art(db: Session, user: models.User, rows: list[HiddenRow]) -> dict[int, str]:
+    """Header art for each base game, by its id. Entries without a base game
+    get their own art on the row instead."""
+    alone = {r.id: r for r in rows if not r.group}
+    if alone:
+        entries = (
+            db.query(models.UserLibraryEntry)
+            .options(
+                selectinload(models.UserLibraryEntry.user_artwork),
+                joinedload(models.UserLibraryEntry.release).selectinload(models.GameRelease.artwork),
+            )
+            .filter(models.UserLibraryEntry.id.in_(alone))
+        )
+        for entry in entries:
+            alone[entry.id].thumb = _grid_cover_url(entry, "grid_h")
+
+    art: dict[int, str] = {}
+    parents = {r.group for r in rows if r.group}
+    if not parents:
+        return art
+    releases = (
+        db.query(models.GameRelease)
+        .options(
+            selectinload(models.GameRelease.artwork),
+            selectinload(models.GameRelease.library_entries).selectinload(models.UserLibraryEntry.user_artwork),
+        )
+        .filter(models.GameRelease.game_id.in_(parents))
+    )
+    for release in releases:
+        mine = [e for e in release.library_entries if e.user_id == user.id]
+        # A base game can be linked without being owned; its art still counts.
+        url = _grid_cover_url(mine[0] if mine else SimpleNamespace(user_artwork=[], release=release), "grid_h")
+        if url and (mine or release.game_id not in art):
+            art[release.game_id] = url
+    return art
+
+
+def _grouped(rows: list[HiddenRow], art: dict[int, str], split_alone: bool = False) -> list[dict]:
+    """Rows (already in order) under their base game. split_alone gives every
+    entry without a base game a group of its own, which is what a card is."""
+    groups: list[dict] = []
+    for r in rows:
+        key = f"g{r.group}" if r.group or not split_alone else f"e{r.id}"
+        if not groups or groups[-1]["key"] != key:
+            alone = not r.group
+            title = r.group_title if not alone else (r.title if split_alone else "No base game linked")
+            groups.append({"key": key, "title": title, "art": r.thumb if alone else art.get(r.group), "alone": alone, "rows": []})
+        groups[-1]["rows"].append(r)
+    return groups
+
+
+def _everything_page(db: Session, user: models.User, q: str, why: str, after: int = 0) -> tuple[list[HiddenRow], str | None]:
+    """One screenful of "Everything hidden", and the URL of the next."""
+    rows = _load_rows(db, user, q=q)
+    # Unnamed entries are "App 298981" and nothing else: nothing to read or
+    # decide on, so they only show when asked for.
+    rows = [r for r in rows if (r.why == why if why else r.why != "unnamed")]
+    if after:
+        # By where the last row on screen sorts, not by a page number: showing
+        # a row takes it out of this list, and a count would skip that many.
+        last = _load_rows(db, user, ids=[after])
+        rows = [r for r in rows if last and r.sort_key > last[0].sort_key]
+    page = rows[:_PAGE_SIZE]
+    more = None
+    if len(rows) > _PAGE_SIZE:
+        more = "/tools/hidden/more?" + urlencode({"after": page[-1].id, "q": q, "why": why})
+    return page, more
+
+
+@router.get("/tools/hidden")
+def hidden_page(
+    request: Request,
+    tab: str = Query("worth"),
+    view: str | None = Query(None),
+    q: str = Query(""),
+    why: str = Query(""),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_web_user),
+):
+    """Two tabs: the handful auto-hide may have got wrong, as a list or cards,
+    and everything hidden, as a list to look things up in."""
+    tab = tab if tab in ("worth", "all") else "worth"
+    why = why if why in WHYS else ""
+    chosen = _resolve_view_mode(request, view, "cgt-hidden-view", {"list", "card"})
+    # Cards are for working through a queue; 3,000 soundtracks aren't one.
+    as_cards = tab == "worth" and chosen == "card"
+
+    more = None
+    if tab == "all":
+        rows, more = _everything_page(db, current_user, q, why)
+    else:
+        rows = [r for r in _load_rows(db, current_user, q=q) if r.worth]
+    art = _add_art(db, current_user, rows)
+
+    ctx = {
+        "tab": tab,
+        "view": "card" if as_cards else "list",
+        "q": q,
+        "why": why,
+        "whys": WHYS,
+        "groups": _grouped(rows, art, split_alone=as_cards),
+        "more_url": more,
+    }
+    if request.headers.get("HX-Request"):
+        return templates.TemplateResponse(request=request, name="partials/_hidden_content.html", context=ctx)
+    ctx |= {
+        "current_user": current_user,
+        "counts": hidden_counts(db, current_user),
+        **_base_ctx(db, current_user, request),
+    }
+    response = templates.TemplateResponse(request=request, name="hidden_review.html", context=ctx)
+    if view:
+        response.set_cookie("cgt-hidden-view", chosen, max_age=60 * 60 * 24 * 365, samesite="lax")
+    return response
+
+
+@router.get("/tools/hidden/more")
+def hidden_more(
+    request: Request,
+    after: int = Query(...),
+    q: str = Query(""),
+    why: str = Query(""),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_web_user),
+):
+    """The next screenful of "Everything hidden"."""
+    rows, more = _everything_page(db, current_user, q, why if why in WHYS else "", after)
+    groups = _grouped(rows, _add_art(db, current_user, rows))
+    last = _load_rows(db, current_user, ids=[after])
+    # Mid-group, the header is already on screen.
+    continues = bool(groups and last and groups[0]["key"] == f"g{last[0].group}")
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/_hidden_groups.html",
+        context={"groups": groups, "more_url": more, "continues": continues, "tab": "all"},
+    )
+
+
+@router.post("/tools/hidden/decide")
+def hidden_decide(
+    request: Request,
+    ids: str = Form(...),
+    action: str = Form(...),
+    was: str = Form("auto"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_web_user),
+):
+    """Show entries, keep them hidden for good, or undo either. Answers with
+    just those rows and the tab counts, swapped in where they sit."""
+    if action not in ("show", "keep", "undo"):
+        return Response(status_code=422)
+    wanted = [int(i) for i in ids.split(",") if i.strip().isdigit()]
+    entries = (
+        db.query(models.UserLibraryEntry)
+        .filter(models.UserLibraryEntry.user_id == current_user.id, models.UserLibraryEntry.id.in_(wanted))
+        .all()
+    )
+    if not entries:
+        return Response(status_code=404)
+
+    restores = {}
+    for entry in entries:
+        restores[entry.id] = "hand" if entry.is_hidden and entry.is_hidden_user_set else "auto"
+        if action == "undo":
+            # Only ever undoes an answer; an entry nobody answered is left be.
+            if entry.is_hidden_user_set:
+                entry.is_hidden = True
+                entry.is_hidden_user_set = was == "hand"
+        else:
+            entry.is_hidden = action == "keep"
+            entry.is_hidden_user_set = True
+    db.commit()
+
+    rows = _load_rows(db, current_user, ids=[e.id for e in entries])
+    _add_art(db, current_user, rows)
+    if action != "undo":
+        for r in rows:
+            r.state = "shown" if action == "show" else "kept"
+            r.was = restores[r.id]
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/_hidden_decided.html",
+        context={"rows": rows, "counts": hidden_counts(db, current_user)},
+    )

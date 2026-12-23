@@ -122,6 +122,30 @@
     </div>
   </div>
 
+  {% if hidden_counts.all %}
+  {# ── Hidden games ───────────────────────────────────────────────────── #}
+  <div class="cgt-tool-card">
+    <div class="cgt-tool-card__title">Hidden games</div>
+    <div class="cgt-tool-stats">
+      <div class="cgt-tool-stat {{ 'cgt-tool-stat--yellow' if hidden_counts.worth else 'cgt-tool-stat--muted' }}">
+        <div class="cgt-tool-stat__value">{{ "{:,}".format(hidden_counts.worth) }}</div>
+        <div class="cgt-tool-stat__label">Worth checking</div>
+      </div>
+      <div class="cgt-tool-stat cgt-tool-stat--muted">
+        <div class="cgt-tool-stat__value">{{ "{:,}".format(hidden_counts.all) }}</div>
+        <div class="cgt-tool-stat__label">Hidden</div>
+      </div>
+    </div>
+    <div class="cgt-tool-card__body text-secondary">
+      Soundtracks, costumes and passes kept out of your library.{% if hidden_counts.worth %} A few might be something you&rsquo;d play.{% endif %}
+    </div>
+    <div class="cgt-tool-card__actions">
+      <a href="/tools/hidden" class="btn btn-primary btn-sm">Open review</a>
+      <a href="/tools/hidden?tab=all" class="btn btn-surface btn-sm">Everything hidden</a>
+    </div>
+  </div>
+  {% endif %}
+
   {# ── Spreadsheet import ─────────────────────────────────────────────── #}
   <div class="cgt-tool-card">
     <div class="cgt-tool-card__title">

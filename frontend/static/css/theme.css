@@ -4212,3 +4212,107 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius);
 }
 .cgt-select-toggle svg { vertical-align: -2px; }
+
+/* ─── Hidden games ──────────────────────────────────────────────────────────
+   Entries under their base game. The art is on the header, once, not on every
+   row; only an entry with no base game carries its own. Same row markup in the
+   list and on a card. */
+.cgt-hid-list {
+  background: var(--ctp-mantle);
+  border: 1px solid var(--ctp-surface1);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.cgt-hid-head {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .6rem 1rem;
+}
+
+.cgt-hid-list > .cgt-hid-head {
+  background: var(--ctp-surface0);
+}
+
+.cgt-hid-head__text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Steam's wide header is 460x215, and it is the one shape nearly every game has. */
+.cgt-hid-art,
+.cgt-hid-thumb {
+  flex: none;
+  width: 92px;
+  aspect-ratio: 460 / 215;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--ctp-surface1);
+}
+
+.cgt-hid-thumb { width: 64px; }
+.cgt-hid-art--card { width: 184px; border-radius: 6px; }
+
+.cgt-hid-art > img,
+.cgt-hid-thumb > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cgt-hid-row {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.9rem;
+  padding: .35rem 1rem;
+  border-top: 1px solid var(--ctp-surface1);
+}
+
+.cgt-hid-row__text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: .6rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.cgt-hid-row__note {
+  font-size: .8rem;
+  color: var(--ctp-subtext);
+}
+
+.cgt-hid-row--done .cgt-hid-row__name { color: var(--ctp-subtext); }
+
+.cgt-hid-check { display: none; margin: 0 .25rem 0 0; flex: none; }
+.cgt-hid-selecting .cgt-hid-check { display: block; }
+
+.cgt-hid-more {
+  padding: 1rem;
+  text-align: center;
+  color: var(--ctp-subtext);
+  border-top: 1px solid var(--ctp-surface1);
+}
+
+/* Cards: as tall as their rows. The page's script sizes the stage and the pile
+   behind to the card on top. */
+.cgt-match-stage--hidden { --cgt-card-w: min(640px, 100%); }
+.cgt-hid-card > .cgt-hid-head { padding: 1rem; }
+.cgt-hid-card__title { font-size: 1.15rem; font-weight: 600; }
+
+/* The card is the entry here, so its one row doesn't say the name again. */
+.cgt-hid-card--alone .cgt-hid-row__name,
+.cgt-hid-card--alone .cgt-hid-thumb { display: none; }
+
+.cgt-hid-card__footer {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .75rem 1rem;
+  border-top: 1px solid var(--ctp-surface1);
+}
