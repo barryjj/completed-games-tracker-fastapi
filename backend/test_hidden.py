@@ -238,3 +238,16 @@ def test_tools_and_home_show_the_count_only_when_there_is_one(client, user, db_s
     assert "/tools/hidden" in client.get("/").text
     _decide(client, [entry.id], "keep")
     assert "/tools/hidden" not in client.get("/").text
+
+
+def test_tools_cards_sit_in_their_accounts_row(client, user, db_session):
+    user.psn_npsso = "x"
+    _add(db_session, user, "Bigscreen Beta", app_type="game")
+    text = client.get("/tools").text
+    order = ["Steam sync", "Match review", "Hidden games", "Artwork", "PSN sync", "PSN review", "Spreadsheet import"]
+    titles = [
+        re.sub(r"<svg.*?</svg>|<span.*?</span>", "", t, flags=re.S).strip()
+        for t in re.findall(r'cgt-tool-card__title">(.*?)</div>', text, re.S)
+    ]
+    assert titles == order
+    assert text.count("cgt-tool-card--account") == 2

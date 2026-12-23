@@ -294,6 +294,12 @@ a verb and a date ("Last synced Sep 14, 6:35 PM"), rendered by `.local-time
 .local-time--short`; smaller and lighter than body so it reads as a stamp.
 Diagnostics (the sync report) collapse below the row, never inside a card.
 
+On Tools, account cards (`.cgt-tool-card--account`: Steam sync, PSN sync) each
+start a row, stacked in the left column at every width. After Steam come the
+tools for the whole library (match review, hidden games, artwork); after PSN,
+things coming in (PSN review, spreadsheet import). Add a card to the row it
+belongs to, never just in the next free spot.
+
 ### Tool-card stat row (big labeled numbers)
 ```html
 <div class="cgt-tool-stats">

@@ -2795,6 +2795,8 @@ html[data-bs-theme="dark"] #match-tabs .badge {
   grid-auto-rows: 1fr;
   gap: 1rem;
 }
+/* An account card (Steam sync, PSN sync) always starts a row, at any width. */
+.cgt-tool-card--account { grid-column-start: 1; }
 .cgt-tool-card {
   background: var(--ctp-mantle);
   border: 1px solid var(--ctp-surface0);
