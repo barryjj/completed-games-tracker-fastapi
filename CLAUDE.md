@@ -7,7 +7,7 @@ Agent instructions for Claude Code. Read this before doing anything.
 Personal game completion tracker. FastAPI backend, Jinja2/HTMX frontend, SQLite via SQLAlchemy, Alembic migrations. The stack is confirmed — do not propose replacing it.
 
 - Entry point: `backend/main.py`
-- Run: `python -m uvicorn backend.main:app --reload`
+- Run: `python -m uvicorn backend.main:app --reload --reload-dir backend`
 - Tests: `.venv/bin/pytest backend/ -q`
 - Always use the project-local `.venv` — never global Python.
 - **Before touching any template, CSS, or JS: read `DESIGN.md`.**
