@@ -532,8 +532,8 @@ with no base game is a one-line box with its own art. Header and row buttons
 share set widths, so they line up down the page. Worth checking leaves out the
 reason ("Packs and passes") because nearly every row has the same one;
 Everything hidden, which filters by it, shows it. A card is one group (one entry, if it has no
-base game), as tall as its rows with the art at a fixed size, so nothing
-stretches. The card stack is the shared one (`cgtPlaceCards`).
+base game), always the same size with the art at a fixed size too. Its header and
+footer stay put and a long group scrolls between them. The card stack is the shared one (`cgtPlaceCards`).
 
 ### Long-list pages: actions go in the sticky footer
 

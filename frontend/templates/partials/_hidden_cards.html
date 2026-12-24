@@ -1,6 +1,7 @@
 {# One card per base game, or per entry when there isn't one. The art is the wide
-   header at a fixed size beside the name, so a card is as tall as its rows and
-   the picture never stretches: old and small games have no other art.
+   header at a fixed size beside the name, so the picture never stretches: old and
+   small games have no other art. Every card is the same size; a long group
+   scrolls between its header and footer.
 
    First frame placed here, the rest by cgtPlaceCards (app.js), same as the
    other card stacks. Every card is on the page: this is a few dozen at most, so
@@ -18,9 +19,11 @@
         {% elif g.rows|length > 1 %}<span class="text-secondary small" data-hid-left>{{ g.rows|length }} to check</span>{% endif %}
       </span>
     </div>
+    <div class="cgt-hid-card__body">
     {% if not g.alone %}<div class="cgt-hid-kids">{% endif %}
     {% for r in g.rows %}{% include "partials/_hidden_row.html" %}{% endfor %}
     {% if not g.alone %}</div>{% endif %}
+    </div>
     <div class="cgt-hid-card__footer">
       {% include "partials/_hidden_group_buttons.html" %}
       <span class="d-flex align-items-center gap-2 ms-auto">

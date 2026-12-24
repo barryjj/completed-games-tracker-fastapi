@@ -92,16 +92,10 @@
   // ── Cards ─────────────────────────────────────────────────────────────
   function cards() { return all('.cgt-hid-card'); }
   function place() {
-    var list = cards(), stack = document.getElementById('hid-stack');
-    if (!stack || !list.length) return;
+    var list = cards();
+    if (!list.length) return;
     pos = Math.max(0, Math.min(pos, list.length - 1));
     cgtPlaceCards(list, pos);
-    // Cards are as tall as their rows. The pile takes the top card's height, or
-    // a ten-row card already dealt with would hang out below a two-row one.
-    list[pos].style.height = '';
-    var h = list[pos].offsetHeight;
-    list.forEach(function (c, i) { if (i !== pos) c.style.height = h + 'px'; });
-    stack.style.height = h + 'px';
   }
   window.hidGo = function (dir) { clearTimeout(advance); pos += dir; place(); };
 
@@ -146,7 +140,6 @@
 
   // app.js is deferred, so the shared card code exists only from here on.
   document.addEventListener('DOMContentLoaded', place);
-  window.addEventListener('resize', place);
   var top = document.getElementById('hid-back-to-top');
   window.addEventListener('scroll', function () { top.hidden = window.scrollY < 300; }, { passive: true });
 })();

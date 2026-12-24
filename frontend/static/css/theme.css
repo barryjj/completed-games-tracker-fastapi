@@ -4377,10 +4377,27 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   color: var(--ctp-subtext);
 }
 
-/* Cards: as tall as their rows. The page's script sizes the stage and the pile
-   behind to the card on top. */
-.cgt-match-stage--hidden { --cgt-card-w: min(760px, 100%); }
-.cgt-hid-card { --cgt-hid-art-x: 1rem; }
+/* Cards: one size for all of them, so Back and Skip never move. The header and
+   footer stay put and a long group scrolls between them, fading out at the
+   bottom because macOS hides the scrollbar. */
+.cgt-match-stage--hidden { --cgt-card-w: min(760px, 100%); height: 500px; }
+.cgt-hid-card {
+  --cgt-hid-art-x: 1rem;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.cgt-hid-card > .cgt-hid-head,
+.cgt-hid-card__footer { flex: none; }
+.cgt-hid-card__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 1.5rem;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 1.5rem), transparent);
+}
 .cgt-hid-card > .cgt-hid-head { padding: 1rem; }
 .cgt-hid-card__title { font-size: 1.15rem; font-weight: 600; }
 
