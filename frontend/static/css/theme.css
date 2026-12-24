@@ -4284,7 +4284,6 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   gap: .5rem;
   padding: .5rem 1rem;
 }
-.cgt-hid-row--done { align-items: center; }
 .cgt-hid-row__text {
   display: flex;
   flex-wrap: wrap;
@@ -4314,7 +4313,20 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 }
 /* Nearly all packs on this tab, so the reason says nothing there. */
 .cgt-hid--worth .cgt-hid-row__why { display: none; }
-.cgt-hid-row--done .cgt-hid-row__name { color: var(--ctp-subtext); }
+/* What a decision leaves where Show it was. Same width, any extra spilling left
+   into the gap, so the text beside it never rewraps. Nothing fades: on this page
+   faded reads as hidden. */
+.cgt-hid-row__state {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+  width: 5rem;
+  font-size: .8rem;
+  line-height: calc(1.8125rem + 2px);  /* a btn-sm's height */
+  white-space: nowrap;
+  color: var(--ctp-subtext);
+}
+.cgt-hid-row__state--shown { color: var(--cgt-green-ink, var(--ctp-green)); font-weight: 600; }
 
 /* The match page's tree guide (.cgt-result-row__sources), drawn by the rows so
    the rule stops at the last one's tick. */
@@ -4350,6 +4362,7 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 
 .cgt-hid-check { display: none; margin: .45rem .25rem 0 0; flex: none; }
 .cgt-hid-selecting .cgt-hid-check { display: block; }
+.cgt-hid-check:disabled { visibility: hidden; }  /* decided: keeps its place */
 
 /* No base game: one line, its art in line with the headers' and the checkbox
    where their chevron is. */

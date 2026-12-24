@@ -510,8 +510,10 @@ means already dealt with, so they stay gone. Card stacks keep their own
 dealing animation and don't use this.
 
 Hidden games (`/tools/hidden`) is the exception: a decided row stays where it
-is, as one line saying what happened with an **Undo**. It never retires itself,
-so nothing moves, and the rest of its group or card isn't touched. It's gone the
+is, the same size with the same text. Only its buttons change: "In your library"
+(green ink, bold) or "Kept hidden" (subtext) where Show it was, and an **Undo**
+button where Keep hidden was. It isn't faded, because on this page faded reads as
+hidden. It never retires itself, so nothing moves, and the rest of its group or card isn't touched. It's gone the
 next time the page loads.
 
 ### Hidden games: art on the group, not the row

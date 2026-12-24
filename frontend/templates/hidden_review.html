@@ -137,7 +137,7 @@
     hidBulkSync();
   };
   window.hidChecked = function () { return all('.cgt-hid-check:checked').map(function (c) { return c.value; }).join(','); };
-  window.hidSelectAll = function () { all('.cgt-hid-check').forEach(function (c) { c.checked = true; }); hidBulkSync(); };
+  window.hidSelectAll = function () { all('.cgt-hid-check:enabled').forEach(function (c) { c.checked = true; }); hidBulkSync(); };
   window.hidBulkSync = function () {
     var n = all('.cgt-hid-check:checked').length;
     document.getElementById('hid-bulk-count').textContent = n;

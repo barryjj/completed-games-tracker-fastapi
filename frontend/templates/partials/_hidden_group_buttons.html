@@ -8,6 +8,6 @@
   <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" data-when="open" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='js:{ids: hidIds("{{ g.key }}", true), action: "keep"}'
           {% if g.rows|length < 2 %}hidden{% endif %}>Keep all hidden</button>
-  <button type="button" class="btn btn-sm btn-surface" data-when="done" hx-post="/tools/hidden/decide" hx-swap="none"
+  <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" data-when="done" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='js:{ids: hidIds("{{ g.key }}", false), action: "undo"}' hidden>Undo all</button>
 </span>

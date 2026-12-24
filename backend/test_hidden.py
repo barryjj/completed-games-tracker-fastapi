@@ -214,9 +214,10 @@ def test_every_row_says_what_it_is(client, user, db_session, url):
     assert text.count("tag-dlc") == 2 and text.count("tag-game") == 1
 
 
-def test_undo_brings_the_description_back(client, user, db_session):
+def test_a_decided_row_keeps_its_description(client, user, db_session):
     entry = _add(db_session, user, "Evil Genius 2: Oceans Campaign Pack", description="A story Campaign.")
-    assert "A story Campaign." not in _decide(client, [entry.id], "keep").text
+    decided = _decide(client, [entry.id], "keep").text
+    assert "A story Campaign." in decided and "Kept hidden" in decided and ">Show it<" not in decided
     assert "A story Campaign." in _decide(client, [entry.id], "undo").text
 
 
