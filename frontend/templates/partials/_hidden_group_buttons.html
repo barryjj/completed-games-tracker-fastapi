@@ -2,10 +2,10 @@
    while there are two or more, and swaps in Undo all once every row is decided.
    The ids are read at the click, so rows already decided are left alone. #}
 <span class="d-flex gap-2 text-nowrap" data-hid-actions="{{ g.key }}">
-  <button type="button" class="btn btn-sm btn-surface" data-when="open" hx-post="/tools/hidden/decide" hx-swap="none"
+  <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-show" data-when="open" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='js:{ids: hidIds("{{ g.key }}", true), action: "show"}'
           {% if g.rows|length < 2 %}hidden{% endif %}>Show all</button>
-  <button type="button" class="btn btn-sm btn-surface" data-when="open" hx-post="/tools/hidden/decide" hx-swap="none"
+  <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" data-when="open" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='js:{ids: hidIds("{{ g.key }}", true), action: "keep"}'
           {% if g.rows|length < 2 %}hidden{% endif %}>Keep all hidden</button>
   <button type="button" class="btn btn-sm btn-surface" data-when="done" hx-post="/tools/hidden/decide" hx-swap="none"

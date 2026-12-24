@@ -39,7 +39,7 @@
          placeholder="Search title&hellip;" value="{{ q }}" autocomplete="off">
 </form>
 
-<div id="hid-content">{% include "partials/_hidden_content.html" %}</div>
+<div id="hid-content"{% if tab == "worth" %} class="cgt-hid--worth"{% endif %}>{% include "partials/_hidden_content.html" %}</div>
 
 <div class="cgt-sticky-actions">
   <div id="hid-bulk-bar" class="d-flex align-items-center gap-2 me-auto" hidden>
@@ -60,15 +60,17 @@
   var pos = 0, advance = null;
 
   function all(sel, root) { return Array.from((root || content).querySelectorAll(sel)); }
-  // A card holds its rows; in the list they follow their header and name it.
-  function rowsOf(key) {
-    var card = content.querySelector('.cgt-hid-card[data-hid-group="' + key + '"]');
-    return card ? all('.cgt-hid-row', card) : all('.cgt-hid-row[data-group="' + key + '"]');
-  }
+  function rowsOf(key) { return all('[data-hid-group="' + key + '"] .cgt-hid-row'); }
   function isOpen(row) { return row.dataset.state === 'open'; }
 
   window.hidIds = function (key, open) {
     return rowsOf(key).filter(function (r) { return isOpen(r) === open; }).map(function (r) { return r.dataset.id; }).join(',');
+  };
+
+  window.hidFold = function (btn) {
+    var open = btn.getAttribute('aria-expanded') !== 'true';
+    btn.setAttribute('aria-expanded', String(open));
+    btn.closest('.cgt-hid-group').querySelector('.cgt-hid-kids').hidden = !open;
   };
 
   // Group counts and buttons follow from the rows on screen.

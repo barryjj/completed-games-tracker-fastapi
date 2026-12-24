@@ -180,9 +180,10 @@ def test_list_groups_under_the_base_game(client, user, db_session):
     for kind in ("Guns", "Stegosaurus"):
         _add(db_session, user, f"Dinosaur Hunt - {kind} Expansion Pack", parent=base)
     _add(db_session, user, "Battlefield 1 Expansion Pack")
-    r = client.get("/tools/hidden")
-    assert r.text.count('class="cgt-hid-head"') == 2
-    assert "No base game linked" in r.text
+    r = client.get("/tools/hidden", headers={"HX-Request": "true"})
+    # A box each; the entry with no base game is just its line, no header.
+    assert r.text.count("data-hid-group=") == 2
+    assert r.text.count('class="cgt-hid-head"') == 1
     assert ">Guns Expansion Pack<" in r.text
 
 
@@ -227,8 +228,10 @@ def test_paging_skips_nothing_when_rows_are_decided(client, user, db_session, mo
     _decide(client, [e.id for e in entries[:3]], "show")
     r = client.get(more, headers={"HX-Request": "true"}).text
     assert re.findall(r'id="hid-(\d+)"', r) == [str(e.id) for e in entries[3:]]
-    # Same base game as the last row on screen, so no second header.
-    assert "cgt-hid-head" not in r
+    # Same base game as the last row on screen, so they join its box.
+    kids = f"hid-kids-g{base.release.game_id}"
+    assert f'id="{kids}"' in first
+    assert f'hx-swap-oob="beforeend:#{kids}"' in r and "cgt-hid-head" not in r
 
 
 def test_tools_and_home_show_the_count_only_when_there_is_one(client, user, db_session):

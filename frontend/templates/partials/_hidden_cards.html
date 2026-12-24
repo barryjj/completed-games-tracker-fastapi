@@ -14,10 +14,13 @@
       <span class="cgt-hid-art cgt-hid-art--card">{% if g.art %}<img src="{{ g.art }}" alt="" onerror="this.remove()">{% endif %}</span>
       <span class="cgt-hid-head__text">
         <span class="cgt-hid-card__title">{{ g.title }}</span>
-        <span class="text-secondary small" {% if g.alone %}>No base game linked{% else %}data-hid-left>{{ g.rows|length }} to check{% endif %}</span>
+        {% if g.alone %}<span class="text-secondary small">No base game linked</span>
+        {% elif g.rows|length > 1 %}<span class="text-secondary small" data-hid-left>{{ g.rows|length }} to check</span>{% endif %}
       </span>
     </div>
+    {% if not g.alone %}<div class="cgt-hid-kids">{% endif %}
     {% for r in g.rows %}{% include "partials/_hidden_row.html" %}{% endfor %}
+    {% if not g.alone %}</div>{% endif %}
     <div class="cgt-hid-card__footer">
       {% include "partials/_hidden_group_buttons.html" %}
       <span class="d-flex align-items-center gap-2 ms-auto">

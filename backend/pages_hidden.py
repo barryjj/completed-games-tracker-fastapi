@@ -60,7 +60,8 @@ class HiddenRow:
     title: str
     name: str  # the title without its base game's name in front
     why: str
-    note: str
+    reason: str  # why it was hidden, in words; Worth checking leaves it out
+    extra: str  # what makes this one stand out: listed as a game, played
     group: int  # the base game's id; 0 when there isn't one
     group_title: str
     by_hand: bool
@@ -145,20 +146,19 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
         name = _short_name(title, base)
         app_type = app_type or ""
         why = _why(title, app_type)
-        note = [WHYS[why]]
-        if by_hand:
-            note = ["Hidden by you"]
-        elif app_type == "game":
-            note.append("Steam lists it as a game")
+        extra = []
+        if app_type == "game" and not by_hand:
+            extra.append("Steam lists it as a game")
         if playtime:
-            note.append(f"{_playtime_human(playtime)} played")
+            extra.append(f"{_playtime_human(playtime)} played")
         rows.append(
             HiddenRow(
                 id=entry_id,
                 title=title,
                 name=name,
                 why=why,
-                note=" · ".join(note),
+                reason="Hidden by you" if by_hand else WHYS[why],
+                extra=" · ".join(extra),
                 group=parent_id or 0,
                 group_title=base,
                 by_hand=by_hand,
@@ -215,15 +215,15 @@ def _add_art(db: Session, user: models.User, rows: list[HiddenRow]) -> dict[int,
     return art
 
 
-def _grouped(rows: list[HiddenRow], art: dict[int, str], split_alone: bool = False) -> list[dict]:
-    """Rows (already in order) under their base game. split_alone gives every
-    entry without a base game a group of its own, which is what a card is."""
+def _grouped(rows: list[HiddenRow], art: dict[int, str]) -> list[dict]:
+    """Rows (already in order) under their base game: a box in the list, or a
+    card. An entry without a base game is a group of its own."""
     groups: list[dict] = []
     for r in rows:
-        key = f"g{r.group}" if r.group or not split_alone else f"e{r.id}"
+        key = f"g{r.group}" if r.group else f"e{r.id}"
         if not groups or groups[-1]["key"] != key:
             alone = not r.group
-            title = r.group_title if not alone else (r.title if split_alone else "No base game linked")
+            title = r.title if alone else r.group_title
             groups.append({"key": key, "title": title, "art": r.thumb if alone else art.get(r.group), "alone": alone, "rows": []})
         groups[-1]["rows"].append(r)
     return groups
@@ -278,7 +278,7 @@ def hidden_page(
         "q": q,
         "why": why,
         "whys": WHYS,
-        "groups": _grouped(rows, art, split_alone=as_cards),
+        "groups": _grouped(rows, art),
         "more_url": more,
     }
     if request.headers.get("HX-Request"):
@@ -307,7 +307,7 @@ def hidden_more(
     rows, more = _everything_page(db, current_user, q, why if why in WHYS else "", after)
     groups = _grouped(rows, _add_art(db, current_user, rows))
     last = _load_rows(db, current_user, ids=[after])
-    # Mid-group, the header is already on screen.
+    # Mid-group, the box is already on screen and only wants the rows.
     continues = bool(groups and last and groups[0]["key"] == f"g{last[0].group}")
     return templates.TemplateResponse(
         request=request,

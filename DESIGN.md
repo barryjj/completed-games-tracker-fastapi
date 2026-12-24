@@ -516,8 +516,14 @@ next time the page loads.
 ### Hidden games: art on the group, not the row
 Entries sit under their base game, and the game's wide header (`cover_h`, the
 one shape nearly every game has) goes on the group's header once. Rows are text,
-with the base game's name dropped from the front. Only an entry with no base
-game carries its own small image. A card is one group (one entry, if it has no
+with the base game's name dropped from the front, hanging off the tree guide
+(see Expander) under the art. In the list each base game is **its own box** with
+space between, header and rows on the same surface: a tinted header band read as
+striped rows, since most groups have one row. The header folds the box. An entry
+with no base game is a one-line box with its own art. Header and row buttons
+share set widths, so they line up down the page. Worth checking leaves out the
+reason ("Packs and passes") because nearly every row has the same one;
+Everything hidden, which filters by it, shows it. A card is one group (one entry, if it has no
 base game), as tall as its rows with the art at a fixed size, so nothing
 stretches. The card stack is the shared one (`cgtPlaceCards`).
 
