@@ -202,6 +202,7 @@ game's metadata grid.
 ```html
 <span class="tag-badge tag-platform-steam">Steam</span>
 <span class="tag-badge tag-dlc">DLC</span>
+<span class="tag-badge tag-game">Game</span>  <!-- Hidden games only, beside DLC -->
 ```
 
 ### Detail pane block (tinted section with heading)
@@ -515,9 +516,14 @@ next time the page loads.
 
 ### Hidden games: art on the group, not the row
 Entries sit under their base game, and the game's wide header (`cover_h`, the
-one shape nearly every game has) goes on the group's header once. Rows are text,
-with the base game's name dropped from the front, hanging off the tree guide
-(see Expander) under the art. In the list each base game is **its own box** with
+one shape nearly every game has) goes on the group's header once, never on each
+pack: a lot of packs have no art of their own and would repeat the game's over
+and over. **Every row says what the thing is**: a DLC or Game tag, the name (the
+base game's name dropped from the front) and the store's description, since a
+title alone can't tell story content from rifle skins. Worth checking shows all
+of it, Everything hidden one line; without one the row says "No description
+saved". Rows hang off the tree guide
+(see Expander) under the art, the tick on the name's line. In the list each base game is **its own box** with
 space between, header and rows on the same surface: a tinted header band read as
 striped rows, since most groups have one row. The header folds the box. An entry
 with no base game is a one-line box with its own art. Header and row buttons

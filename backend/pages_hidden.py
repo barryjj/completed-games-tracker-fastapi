@@ -61,7 +61,8 @@ class HiddenRow:
     name: str  # the title without its base game's name in front
     why: str
     reason: str  # why it was hidden, in words; Worth checking leaves it out
-    extra: str  # what makes this one stand out: listed as a game, played
+    extra: str  # what makes this one stand out: that it was played
+    is_game: bool  # tagged Game rather than DLC
     group: int  # the base game's id; 0 when there isn't one
     group_title: str
     by_hand: bool
@@ -69,6 +70,7 @@ class HiddenRow:
     state: str = "open"  # open | shown | kept -- the last two only right after a click
     was: str = "auto"  # auto | hand -- what Undo puts back
     thumb: str | None = None
+    description: str = ""  # the store's own words: what says whether it's playable
 
     @property
     def sort_key(self) -> tuple:
@@ -121,6 +123,7 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
             models.UserLibraryEntry.is_hidden_user_set,
             models.Game.title,
             models.Game.display_name,
+            models.Game.is_dlc,
             parent.id,
             parent.title,
             parent.display_name,
@@ -140,17 +143,12 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
         query = query.filter(models.title_search(q.strip(), models.Game.title, models.Game.display_name, parent.title, parent.display_name))
 
     rows = []
-    for entry_id, playtime, by_hand, raw_title, display, parent_id, parent_title, parent_display, app_type in query:
+    for entry_id, playtime, by_hand, raw_title, display, is_dlc, parent_id, parent_title, parent_display, app_type in query:
         title = display or raw_title or ""
         base = parent_display or parent_title or ""
         name = _short_name(title, base)
         app_type = app_type or ""
         why = _why(title, app_type)
-        extra = []
-        if app_type == "game" and not by_hand:
-            extra.append("Steam lists it as a game")
-        if playtime:
-            extra.append(f"{_playtime_human(playtime)} played")
         rows.append(
             HiddenRow(
                 id=entry_id,
@@ -158,7 +156,8 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
                 name=name,
                 why=why,
                 reason="Hidden by you" if by_hand else WHYS[why],
-                extra=" · ".join(extra),
+                extra=f"{_playtime_human(playtime)} played" if playtime else "",
+                is_game=app_type == "game" or not is_dlc,
                 group=parent_id or 0,
                 group_title=base,
                 by_hand=by_hand,
@@ -178,9 +177,20 @@ def hidden_counts(db: Session, user: models.User) -> dict:
     return {"worth": sum(r.worth for r in rows), "all": len(rows), "whys": {k: whys[k] for k in WHYS}}
 
 
-def _add_art(db: Session, user: models.User, rows: list[HiddenRow]) -> dict[int, str]:
-    """Header art for each base game, by its id. Entries without a base game
-    get their own art on the row instead."""
+def _add_details(db: Session, user: models.User, rows: list[HiddenRow]) -> dict[int, str]:
+    """Descriptions, and header art for each base game, by its id. Entries
+    without a base game get their own art on the row instead.
+
+    Only for rows about to be shown: _load_rows runs over every hidden entry."""
+    by_id = {r.id: r for r in rows}
+    descriptions = (
+        db.query(models.UserLibraryEntry.id, func.json_extract(models.GameRelease.raw_data, "$.appdetails.short_description"))
+        .join(models.GameRelease, models.UserLibraryEntry.release_id == models.GameRelease.id)
+        .filter(models.UserLibraryEntry.id.in_(by_id))
+    )
+    for entry_id, description in descriptions:
+        by_id[entry_id].description = (description or "").strip()
+
     alone = {r.id: r for r in rows if not r.group}
     if alone:
         entries = (
@@ -270,7 +280,7 @@ def hidden_page(
         rows, more = _everything_page(db, current_user, q, why)
     else:
         rows = [r for r in _load_rows(db, current_user, q=q) if r.worth]
-    art = _add_art(db, current_user, rows)
+    art = _add_details(db, current_user, rows)
 
     ctx = {
         "tab": tab,
@@ -305,7 +315,7 @@ def hidden_more(
 ):
     """The next screenful of "Everything hidden"."""
     rows, more = _everything_page(db, current_user, q, why if why in WHYS else "", after)
-    groups = _grouped(rows, _add_art(db, current_user, rows))
+    groups = _grouped(rows, _add_details(db, current_user, rows))
     last = _load_rows(db, current_user, ids=[after])
     # Mid-group, the box is already on screen and only wants the rows.
     continues = bool(groups and last and groups[0]["key"] == f"g{last[0].group}")
@@ -352,7 +362,7 @@ def hidden_decide(
     db.commit()
 
     rows = _load_rows(db, current_user, ids=[e.id for e in entries])
-    _add_art(db, current_user, rows)
+    _add_details(db, current_user, rows)
     if action != "undo":
         for r in rows:
             r.state = "shown" if action == "show" else "kept"

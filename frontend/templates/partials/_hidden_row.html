@@ -12,9 +12,12 @@
   <span class="cgt-hid-art">{% if r.thumb %}<img src="{{ r.thumb }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
   {% endif %}
   <span class="cgt-hid-row__text">
+    <span class="tag-badge {{ 'tag-game' if r.is_game else 'tag-dlc' }}">{{ "Game" if r.is_game else "DLC" }}</span>
     <span class="cgt-hid-row__name" title="{{ r.title }}">{{ r.name }}</span>
     {% if r.state == 'open' %}
     <span class="cgt-hid-row__note"><span class="cgt-hid-row__why">{{ r.reason }}{% if r.extra %} &middot; {% endif %}</span>{{ r.extra }}</span>
+    {% if r.description %}<span class="cgt-hid-row__desc">{{ r.description | html_unescape }}</span>
+    {% elif r.why != "unnamed" %}<span class="cgt-hid-row__desc fst-italic">No description saved</span>{% endif %}
     {% endif %}
   </span>
   {% if r.state == 'open' %}

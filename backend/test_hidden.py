@@ -15,11 +15,13 @@ def user(client, db_session):
     return db_session.query(models.User).one()
 
 
-def _add(db, user, title, *, parent=None, app_type="dlc", hidden=True, by_hand=False, playtime=None):
+def _add(db, user, title, *, parent=None, app_type="dlc", hidden=True, by_hand=False, playtime=None, description=None):
     game = models.Game(title=title, is_dlc=app_type != "game", parent_id=parent.release.game_id if parent else None)
     db.add(game)
     db.flush()
     raw = {"appdetails": {"type": app_type}} if app_type else {}
+    if description:
+        raw["appdetails"]["short_description"] = description
     release = models.GameRelease(game_id=game.id, platform="Steam", source="steam", external_id=str(game.id), raw_data=raw)
     db.add(release)
     db.flush()
@@ -198,6 +200,24 @@ def test_cards_are_one_per_base_game_and_one_per_entry_without(client, user, db_
     assert r.text.count("cgt-match-card--active") == 1
     # The layout is remembered.
     assert "hid-stack" in client.get("/tools/hidden").text
+
+
+@pytest.mark.parametrize("url", ["/tools/hidden?view=list", "/tools/hidden?view=card", "/tools/hidden?tab=all"])
+def test_every_row_says_what_it_is(client, user, db_session, url):
+    base = _add(db_session, user, "Evil Genius 2", app_type="game", hidden=False)
+    _add(db_session, user, "Evil Genius 2: Oceans Campaign Pack", parent=base, description="A new Lair &amp; story Campaign.")
+    _add(db_session, user, "Crucible Beta", app_type="game", description="A team-based shooter.")
+    _add(db_session, user, "Fable III - Understone Quest Pack")
+    text = client.get(url).text
+    assert "A new Lair &amp; story Campaign." in text and "A team-based shooter." in text
+    assert text.count("No description saved") == 1
+    assert text.count("tag-dlc") == 2 and text.count("tag-game") == 1
+
+
+def test_undo_brings_the_description_back(client, user, db_session):
+    entry = _add(db_session, user, "Evil Genius 2: Oceans Campaign Pack", description="A story Campaign.")
+    assert "A story Campaign." not in _decide(client, [entry.id], "keep").text
+    assert "A story Campaign." in _decide(client, [entry.id], "undo").text
 
 
 def test_everything_leaves_unnamed_out_until_asked(client, user, db_session):

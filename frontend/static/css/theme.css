@@ -676,6 +676,9 @@ html[data-bs-theme="light"] .alert-warning { background-color: color-mix(in srgb
 .tag-dlc {
   color: var(--ctp-peach); background: color-mix(in srgb, var(--ctp-peach) 15%, transparent);
 }
+.tag-game {
+  color: var(--cgt-blue-ink, var(--ctp-blue)); background: color-mix(in srgb, var(--ctp-blue) var(--cgt-chip-wash, 15%), transparent);
+}
 .tag-collection {
   color: var(--ctp-mauve); background: color-mix(in srgb, var(--ctp-mauve) 15%, transparent);
 }
@@ -4274,21 +4277,37 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   object-fit: cover;
 }
 
+/* Buttons and name share a first line, and the description runs under it. */
 .cgt-hid-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: .5rem;
-  min-height: 2.6rem;
-  padding: .25rem 1rem;
+  padding: .5rem 1rem;
 }
+.cgt-hid-row--done { align-items: center; }
 .cgt-hid-row__text {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: .6rem;
+  column-gap: .5rem;
   flex: 1;
   min-width: 0;
+  padding: .2rem .5rem .2rem 0;
 }
+.cgt-hid-row__text > .tag-badge { margin-right: 0; }
+.cgt-hid-row__name { font-weight: 500; }
+/* What says whether it's something to play, and often only at the end, so
+   Worth checking shows all of it. Everything hidden is for looking things up:
+   one line. */
+.cgt-hid-row__desc {
+  flex: 0 0 100%;
+  font-size: .85rem;
+  color: var(--ctp-subtext);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cgt-hid--worth .cgt-hid-row__desc { white-space: normal; }
 .cgt-hid-row__note {
   font-size: .8rem;
   color: var(--ctp-subtext);
@@ -4312,12 +4331,13 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   bottom: 0;
   border-left: 2px solid var(--ctp-surface1);
 }
-.cgt-hid-kids > .cgt-hid-row:last-child::before { bottom: 50%; }
+/* The tick meets the name's line, not the middle: descriptions run long. */
+.cgt-hid-kids > .cgt-hid-row:last-child::before { bottom: auto; height: 1.45rem; }
 .cgt-hid-kids > .cgt-hid-row::after {
   content: "";
   position: absolute;
   left: 0;
-  top: 50%;
+  top: calc(1.45rem - 1px);
   width: 1rem;
   border-top: 2px solid var(--ctp-surface1);
 }
@@ -4328,7 +4348,7 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-hid-btn-keep { width: 8.5rem; white-space: nowrap; }
 .cgt-hid-row > .cgt-hid-btn-show:last-child { margin-right: 9rem; }
 
-.cgt-hid-check { display: none; margin: 0 .25rem 0 0; flex: none; }
+.cgt-hid-check { display: none; margin: .45rem .25rem 0 0; flex: none; }
 .cgt-hid-selecting .cgt-hid-check { display: block; }
 
 /* No base game: one line, its art in line with the headers' and the checkbox
@@ -4336,7 +4356,7 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-hid-group--alone > .cgt-hid-row { padding: .6rem 1rem .6rem var(--cgt-hid-art-x); }
 .cgt-hid-group--alone .cgt-hid-art { margin-right: .25rem; }
 .cgt-hid-group--alone .cgt-hid-row__name { font-weight: 600; }
-.cgt-hid-group--alone .cgt-hid-check { width: 1rem; margin: 0 .25rem 0 -1.75rem; }
+.cgt-hid-group--alone .cgt-hid-check { width: 1rem; margin: .45rem .25rem 0 -1.75rem; }
 
 .cgt-hid-more {
   padding: 1rem;
@@ -4346,7 +4366,7 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 
 /* Cards: as tall as their rows. The page's script sizes the stage and the pile
    behind to the card on top. */
-.cgt-match-stage--hidden { --cgt-card-w: min(640px, 100%); }
+.cgt-match-stage--hidden { --cgt-card-w: min(760px, 100%); }
 .cgt-hid-card { --cgt-hid-art-x: 1rem; }
 .cgt-hid-card > .cgt-hid-head { padding: 1rem; }
 .cgt-hid-card__title { font-size: 1.15rem; font-weight: 600; }
