@@ -2,6 +2,8 @@
 import datetime
 import re
 
+import pytest
+
 from backend import models
 
 
@@ -5264,3 +5266,13 @@ def test_import_preview_fetches_missing_art_on_a_fresh_open(client, db_session):
     page = open(TEMPLATES_DIR + "/import_review.html").read()
     assert "'/tools/import/' + candidateId + '/preview?fresh_open=1'" in page
     assert "window.cgtImportRowThumb = function(candidateId, url)" in page
+
+
+@pytest.mark.parametrize("page", ["library", "completions"])
+def test_grid_script_knows_the_remembered_view(client, page):
+    """A plain visit takes its view from the cookie, with nothing in the URL.
+    The size slider has to follow what was rendered, or horizontal covers get
+    the vertical ones' size and range."""
+    _signup_and_login(client)
+    client.cookies.set(f"cgt-{page}-view-mode", "grid_h")
+    assert 'var viewMode = "grid_h";' in client.get(f"/{page}").text
