@@ -2691,7 +2691,6 @@ def test_app_records_only_asked_where_the_store_left_a_gap(db_session, monkeypat
     _steam_dlc(db_session, 11, "Linked Pack", parent_id=base.game_id)
     _steam_dlc(db_session, 12, "Unlinked By Hand", parent_id_user_set=True)
     _steam_dlc(db_session, 13, "Store Not Asked Yet", fetched=False)
-    _steam_dlc(db_session, 14, "App 298981")
     asked = _app_info(monkeypatch, {})
     assert steam.link_dlc_parents(db_session) == 0
     assert asked == []
@@ -2702,7 +2701,7 @@ def test_app_records_never_link_a_full_game(db_session, monkeypatch):
     game = _steam_dlc(db_session, 21, "Dead Inside")
     _app_info(monkeypatch, {21: {"type": "Game", "parent": "20"}})
     steam.link_dlc_parents(db_session)
-    assert game.game.parent_id is None and game.raw_data["app_info"]["type"] == "Game"
+    assert game.game.parent_id is None and game.game.is_dlc is False
 
 
 def test_app_records_outage_leaves_dlc_to_ask_again(db_session, monkeypatch):
@@ -2727,7 +2726,7 @@ def test_app_info_request_says_nothing_about_the_user(monkeypatch):
         return httpx.Response(200, json=body, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(steam.httpx, "get", get)
-    assert steam._fetch_app_info(870274) == {"type": "DLC", "parent": "829110"}
+    assert steam._fetch_app_info(870274) == {"name": "", "type": "DLC", "parent": "829110"}
     assert sent == {"url": "https://api.steamcmd.net/v1/info/870274", "timeout": 20}
 
 
@@ -2747,3 +2746,66 @@ def test_base_game_picked_by_hand_mid_lookup_wins(db_session, monkeypatch):
     monkeypatch.setattr(steam.time, "sleep", lambda s: None)
     steam.link_dlc_parents(db_session)
     assert pack.game.parent_id == mine.game_id
+
+
+def test_full_sync_does_not_turn_a_steam_game_back_into_dlc(db_session):
+    """BRINK: owned, but missing from GetOwnedGames, so every full sync used to
+    mark it as DLC again after the store lookup had cleared it."""
+    user = models.User(name="t", username="t", password_hash="x", api_token="tok")
+    db_session.add(user)
+    stored = _steam_dlc(db_session, 50, "BRINK", is_dlc=False)
+    stored.raw_data = {"appdetails": {"type": "game"}}
+    delisted = _steam_dlc(db_session, 51, "Soul Saga")
+    delisted.raw_data = {"app_info": {"type": "Game", "parent": ""}}
+    beta = _steam_dlc(db_session, 52, "Hitman Beta")
+    beta.raw_data = {"appdetails": {"type": "game"}}
+    by_hand = _steam_dlc(db_session, 53, "Mine", is_dlc_user_set=True)
+    by_hand.raw_data = {"appdetails": {"type": "game"}}
+    unknown = _steam_dlc(db_session, 54, "No Answer", is_dlc=False)
+    db_session.commit()
+    steam._import_dlc(db_session, user, {50, 51, 52, 53, 54}, {})
+    assert [r.game.is_dlc for r in (stored, delisted, beta, by_hand, unknown)] == [False, False, True, True, True]
+
+
+def test_pack_is_linked_once_its_base_game_arrives(db_session, monkeypatch):
+    pack = _steam_dlc(db_session, 61, "Bretonnia")
+    asked = _app_info(monkeypatch, {61: {"type": "DLC", "parent": "60"}})
+    steam.link_dlc_parents(db_session)
+    assert pack.game.parent_id is None
+    base = _steam_dlc(db_session, 60, "Total War: WARHAMMER II", is_dlc=False)
+    steam.link_dlc_parents(db_session)
+    assert pack.game.parent_id == base.game_id and asked == [61]
+
+
+def test_tools_the_store_calls_games_are_left_alone(db_session):
+    tool = _steam_dlc(db_session, 70, "OBS Studio")
+    tool.raw_data = {"appdetails": {"type": "game"}, "app_info": {"type": "Application", "parent": ""}}
+    db_session.commit()
+    steam.settle_dlc(db_session)
+    assert tool.game.is_dlc is True
+
+
+def test_nameless_dlc_is_named_and_judged_again(db_session, monkeypatch):
+    user = _dlc_rule_user(db_session)
+    base = _steam_entry(db_session, user, 80, "Train Sim World 7", listed=True, is_dlc=False)
+    route = _steam_entry(db_session, user, 81, "App 81", listed=False, is_dlc=True, hidden=True)
+    skins = _steam_entry(db_session, user, 82, "App 82", listed=False, is_dlc=True, hidden=True)
+    unknown = _steam_entry(db_session, user, 83, "App 83", listed=False, is_dlc=True)
+    by_hand = _steam_entry(db_session, user, 84, "App 84", listed=False, is_dlc=True, hidden=True)
+    by_hand.is_hidden_user_set = True
+    for e in (route, skins, unknown, by_hand):
+        e.release.metadata_fetched_at = datetime.datetime.now(datetime.UTC)
+    db_session.commit()
+    _app_info(
+        monkeypatch,
+        {
+            81: {"name": "Dresden Route Add-On", "type": "DLC", "parent": "80"},
+            82: {"name": "Season Pass", "type": "DLC", "parent": "80"},
+            84: {"name": "Another Route", "type": "DLC", "parent": "80"},
+        },
+    )
+    steam.link_dlc_parents(db_session)
+    entries = [route, skins, unknown, by_hand]
+    assert [e.release.game.title for e in entries] == ["Dresden Route Add-On", "Season Pass", "App 83", "Another Route"]
+    assert [e.is_hidden for e in entries] == [False, True, True, True]
+    assert [e.release.game.parent_id for e in entries] == [base.release.game_id, base.release.game_id, None, base.release.game_id]
