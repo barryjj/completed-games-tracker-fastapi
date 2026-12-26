@@ -3141,8 +3141,8 @@ html[data-bs-theme="dark"] #match-tabs .badge {
 .cgt-dropdown-submenu:hover > .dropdown-menu,
 .cgt-dropdown-submenu:focus-within > .dropdown-menu { display: block; }
 .cgt-submenu-caret {
-  font-size: 0.7em;
-  color: var(--ctp-overlay0);
+  font-size: 1.15em;
+  color: var(--ctp-subtext0);
   line-height: 1;
 }
 
@@ -3154,12 +3154,12 @@ html[data-bs-theme="dark"] #match-tabs .badge {
   bottom: 0;
 }
 
-/* Submenu caret sits absolutely in the item's padding gutter so the label
-   text aligns with sibling dropdown items instead of being indented. */
+/* Submenu caret sits absolutely at the item's right edge, so the label text
+   aligns with its siblings. It points left because that's where the menu opens. */
 .cgt-dropdown-submenu > .dropdown-item { position: relative; }
 .cgt-dropdown-submenu > .dropdown-item > .cgt-submenu-caret {
   position: absolute;
-  left: 0.35rem;
+  right: 0.75rem;
   top: 50%;
   transform: translateY(-50%);
 }
