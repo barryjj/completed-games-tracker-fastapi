@@ -2649,6 +2649,8 @@ def _steam_dlc(db, appid, title, *, is_dlc=True, fetched=True, **game):
     db.flush()
     stamp = datetime.datetime.now(datetime.UTC) if fetched else None
     release = models.GameRelease(game_id=row.id, platform="Steam", source="steam", external_id=str(appid), metadata_fetched_at=stamp)
+    if not is_dlc:
+        release.raw_data = {"playtime_forever": 0}  # in Steam's games list
     db.add(release)
     db.commit()
     return release
@@ -2809,3 +2811,68 @@ def test_nameless_dlc_is_named_and_judged_again(db_session, monkeypatch):
     assert [e.release.game.title for e in entries] == ["Dresden Route Add-On", "Season Pass", "App 83", "Another Route"]
     assert [e.is_hidden for e in entries] == [False, True, True, True]
     assert [e.release.game.parent_id for e in entries] == [base.release.game_id, base.release.game_id, None, base.release.game_id]
+
+
+def test_store_page_of_another_app_is_not_believed(db_session, monkeypatch):
+    """Tomb Raider's outfits have no store page, so the store answers with Tomb
+    Raider's. They were named after it, made games, and handed its DLC."""
+    base = _steam_dlc(db_session, 90, "Shadow of the Tomb Raider", is_dlc=False)
+    outfit = _steam_dlc(db_session, 91, "App 91")
+    other = _steam_dlc(db_session, 92, "Some DLC")
+    page = {"type": "game", "name": "Shadow of the Tomb Raider", "steam_appid": 90, "dlc": [92]}
+    steam.apply_appdetails(db_session, outfit, page)
+    db_session.commit()
+    assert (outfit.game.title, outfit.game.is_dlc, other.game.parent_id) == ("App 91", True, None)
+    _app_info(monkeypatch, {91: {"name": "Explorer Outfit", "type": "DLC", "parent": "90"}})
+    steam.link_dlc_parents(db_session)
+    assert (outfit.game.title, outfit.game.is_dlc, outfit.game.parent_id) == ("Explorer Outfit", True, base.game_id)
+
+
+def test_app_records_outrank_the_store_on_what_is_dlc(db_session, monkeypatch):
+    """The store types each SEGA Mega Drive Classics game as a game."""
+    base = _steam_dlc(db_session, 95, "SEGA Mega Drive & Genesis Classics", is_dlc=False)
+    fresh = _steam_dlc(db_session, 96, "Gunstar Heroes")
+    cleared = _steam_dlc(db_session, 97, "Altered Beast", is_dlc=False)
+    cleared.raw_data = None
+    _steam_dlc(db_session, 98, "Listed Game", is_dlc=False)
+    for r in (fresh, cleared):
+        steam.apply_appdetails(db_session, r, {"type": "game", "name": r.game.title, "steam_appid": int(r.external_id or 0)})
+    db_session.commit()
+    dlc = {"type": "DLC", "parent": "95"}
+    asked = _app_info(monkeypatch, {96: dlc, 97: dlc, 95: {"type": "Game", "parent": ""}})
+    steam.link_dlc_parents(db_session)
+    assert [(r.game.is_dlc, r.game.parent_id) for r in (fresh, cleared)] == [(True, base.game_id)] * 2
+    assert base.game.is_dlc is False and 98 not in asked
+
+
+def test_beta_the_records_call_a_game_stays_one(db_session):
+    beta = _steam_dlc(db_session, 99, "Crucible Beta", is_dlc=False)
+    for listed in ({}, {"playtime_forever": 0}):
+        beta.raw_data = {"app_info": {"type": "Game", "parent": ""}, **listed}
+        steam.apply_appdetails(db_session, beta, {"type": "game", "name": "Crucible Beta", "steam_appid": 99})
+        assert beta.game.is_dlc is False
+
+
+def test_sync_does_not_call_software_dlc(db_session):
+    user = _dlc_rule_user(db_session)
+    app = _steam_entry(db_session, user, 101, "GraviSound", listed=False, is_dlc=False)
+    app.release.raw_data = {"app_info": {"type": "Application", "parent": ""}}
+    db_session.commit()
+    steam._import_dlc(db_session, user, {101}, {})
+    assert app.release.game.is_dlc is False
+
+
+def test_playtest_is_hidden():
+    assert steam._should_auto_hide("Berserk Boy Playtest", {"type": "game"}, False) is True
+
+
+def test_software_without_a_base_game_is_hidden(db_session, monkeypatch):
+    user = _dlc_rule_user(db_session)
+    tool = _steam_entry(db_session, user, 100, "GlassWire", listed=False, is_dlc=True)
+    tool.release.metadata_fetched_at = datetime.datetime.now(datetime.UTC)
+    db_session.commit()
+    _app_info(monkeypatch, {100: {"type": "Application", "parent": ""}})
+    steam.link_dlc_parents(db_session)
+    assert tool.is_hidden is True
+    steam._reconcile_dlc(tool.release, {"type": "game", "steam_appid": 100})  # what the store calls it
+    assert tool.release.game.is_dlc is True
