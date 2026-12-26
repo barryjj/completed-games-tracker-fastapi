@@ -75,6 +75,33 @@ async def _enrichment_worker():
             await asyncio.sleep(30)
 
 
+async def _base_game_worker():
+    """
+    Ambient background task: finds the base game of DLC the store no longer
+    describes, from Steam's app records (steam.link_dlc_parents).
+    - Processes 5 entries per cycle, a couple of seconds each
+    - Sleeps 5min when caught up, or when the lookup service is unreachable
+    - Naturally resumable: raw_data["app_info"] marks what's been asked
+    """
+    await asyncio.sleep(45)  # after the other two have started
+    while True:
+        try:
+            if worker_state.is_paused():
+                await asyncio.sleep(1)
+                continue
+            db = SessionLocal()
+            try:
+                from . import steam
+
+                pending = await _timed_batch("base games", steam.link_dlc_parents, db)
+            finally:
+                db.close()
+            await asyncio.sleep(2 if pending else 300)
+        except Exception as e:
+            _worker_logger.warning("Base game lookup failed, trying again in 5 minutes: %s", e)
+            await asyncio.sleep(300)
+
+
 async def _artwork_verification_worker():
     """
     Ambient background task: HEAD-checks GameArtwork URLs and stamps is_valid.
@@ -151,6 +178,7 @@ async def lifespan(app: FastAPI):
             logging.getLogger(__name__).warning("Alembic migration failed: %s", e)
         asyncio.create_task(_enrichment_worker())
         asyncio.create_task(_artwork_verification_worker())
+        asyncio.create_task(_base_game_worker())
     yield
 
 

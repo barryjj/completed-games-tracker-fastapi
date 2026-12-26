@@ -8,7 +8,7 @@ import secrets
 import time
 
 import httpx
-from sqlalchemy import Integer, cast
+from sqlalchemy import Integer, cast, func
 from sqlalchemy.orm import Session, joinedload
 
 from . import models
@@ -1002,6 +1002,73 @@ def enrich_next_batch(db: Session, batch_size: int = 5) -> int:
         time.sleep(_ENRICH_SLEEP_OK)
 
     return _pending_count(db)
+
+
+# ─── Base games the store won't name ───────────────────────────────────────
+# The store API answers success=false once an app has no store page: anything
+# delisted, and packs only ever sold inside a bundle (LEGO DC Super-Villains'
+# Aquaman packs). Steam's own app records, the ones the client reads, still say
+# what each belongs to. steamcmd.net is a public, read-only mirror of them.
+
+_APP_INFO_URL = "https://api.steamcmd.net/v1/info/{appid}"
+_APP_INFO_SLEEP = 2.0  # one person's free service: no faster than the store
+
+
+def _fetch_app_info(appid: int) -> dict:
+    """An app's type and base game from Steam's app records, both "" when the
+    records don't say. Raises on any failure, so the caller can try later.
+
+    Deliberately without _HEADERS: it isn't Valve's, and gets an appid only."""
+    resp = httpx.get(_APP_INFO_URL.format(appid=appid), timeout=20)
+    resp.raise_for_status()
+    body = resp.json()
+    if body.get("status") != "success":
+        raise ValueError(f"app info lookup answered {body.get('status')!r}")
+    app = (body.get("data") or {}).get(str(appid)) or {}
+    common, extended = app.get("common") or {}, app.get("extended") or {}
+    return {"type": str(common.get("type") or ""), "parent": str(common.get("parent") or extended.get("dlcforappid") or "")}
+
+
+def _without_base_game(db: Session):
+    """Steam DLC with no base game that the store has already been asked about
+    and the app records haven't. Not the nameless "App 298981" ones."""
+    return (
+        db.query(models.GameRelease)
+        .join(models.GameRelease.game)
+        .filter(
+            models.GameRelease.source == "steam",
+            models.GameRelease.metadata_fetched_at.isnot(None),
+            models.Game.is_dlc.is_(True),
+            models.Game.parent_id.is_(None),
+            models.Game.parent_id_user_set.is_(False),
+            func.json_type(models.GameRelease.raw_data, "$.app_info").is_(None),
+            models.Game.title.op("NOT GLOB")("App [0-9]*"),
+        )
+    )
+
+
+def link_dlc_parents(db: Session, batch_size: int = 5) -> int:
+    """Ask Steam's app records for the base game of the next few DLC without
+    one. The answer is kept in raw_data["app_info"], so each is asked once.
+    Returns how many are left; raises if the service can't be reached."""
+    # Any order: one app that always errors can't hold up the rest.
+    releases = _without_base_game(db).order_by(func.random()).limit(batch_size).all()
+    for release in releases:
+        info = _fetch_app_info(int(release.external_id or 0))
+        # A sync or a hand edit may have landed while that was in flight.
+        db.refresh(release)
+        db.refresh(release.game)
+        release.raw_data = {**(release.raw_data or {}), "app_info": info}
+        # Something typed as a game isn't linked: a parent would make the DLC
+        # flag permanent (_reconcile_dlc), and that flag may be what's wrong.
+        open_to_link = release.game.parent_id is None and not release.game.parent_id_user_set
+        if open_to_link and info["parent"] and info["type"].casefold() != "game":
+            parent = db.query(models.GameRelease).filter_by(source="steam", external_id=info["parent"]).first()
+            if parent and parent.game_id != release.game_id:
+                release.game.parent_id = parent.game_id
+        db.commit()
+        time.sleep(_APP_INFO_SLEEP)
+    return _without_base_game(db).count()
 
 
 def _pending_count(db: Session) -> int:
