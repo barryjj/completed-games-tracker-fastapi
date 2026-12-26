@@ -368,7 +368,10 @@ _SEARCH_APOSTROPHES = str.maketrans("", "", "'’‘ʼ`")
 _SEARCH_SINGLE_NUMERALS = {"i": "1", "v": "5", "x": "10"}
 
 
-@functools.lru_cache(maxsize=16384)
+# Has to hold every title in the library at once, in both forms (see numbers):
+# a search folds them all in the same order each time, so a cache even slightly
+# too small has always just dropped the one it needs next and never hits.
+@functools.lru_cache(maxsize=131072)
 def search_fold(text: str | None, numbers: bool = False) -> str:
     """Fold text for a search box, applied to the query and every title alike.
 

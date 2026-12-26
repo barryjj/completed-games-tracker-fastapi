@@ -2252,7 +2252,7 @@ def test_tools_shows_the_psn_review_card(client, db_session, monkeypatch, tmp_pa
     r = client.get("/tools")
     # The same card the PSN configure page shows: title strip "Review", the
     # Pending stat, one button. Two tiles that could disagree was the point.
-    assert b">Review</div>" in r.content and b"Pending" in r.content
+    assert b">PSN review</div>" in r.content and b"Pending" in r.content
     assert b"/tools/psn-review" in r.content
 
 

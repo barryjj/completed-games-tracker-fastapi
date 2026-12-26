@@ -92,7 +92,7 @@ Navbar: **Home · Library · Completions · Tools** on the left; **gear (Setting
   Steam unlocks pushed every trophy off it. Widget pin/customize is restructure phase 3.
 
 - **Tools** (`/tools`) — recurring operations as `.cgt-tool-card` cards: Steam sync, match
-  review, spreadsheet import, artwork. The yellow pending-matches badge lives on the Tools
+  review, hidden games, spreadsheet import, artwork. The yellow pending-matches badge lives on the Tools
   nav link. Anything the user *does* on a schedule belongs here.
 - **Settings** (`/settings`) — gear icon. Grouped left nav (`.cgt-settings-nav`, NOT tabs):
   *Account* (Profile / Security / Appearance) + *Configuration* (Platforms, Integrations,
@@ -202,6 +202,7 @@ game's metadata grid.
 ```html
 <span class="tag-badge tag-platform-steam">Steam</span>
 <span class="tag-badge tag-dlc">DLC</span>
+<span class="tag-badge tag-game">Game</span>  <!-- Hidden games only, beside DLC -->
 ```
 
 ### Detail pane block (tinted section with heading)
@@ -293,6 +294,12 @@ sentence of body copy, one action — so the row reads as a set. The meta line i
 a verb and a date ("Last synced Sep 14, 6:35 PM"), rendered by `.local-time
 .local-time--short`; smaller and lighter than body so it reads as a stamp.
 Diagnostics (the sync report) collapse below the row, never inside a card.
+
+On Tools, account cards (`.cgt-tool-card--account`: Steam sync, PSN sync) each
+start a row, stacked in the left column at every width. After Steam come the
+tools for the whole library (match review, hidden games, artwork); after PSN,
+things coming in (PSN review, spreadsheet import). Add a card to the row it
+belongs to, never just in the next free spot.
 
 ### Tool-card stat row (big labeled numbers)
 ```html
@@ -501,6 +508,34 @@ never a "done" row that retires itself later, which moved the table twice per
 click. If the request fails the rows come back with an error toast; a 404
 means already dealt with, so they stay gone. Card stacks keep their own
 dealing animation and don't use this.
+
+Hidden games (`/tools/hidden`) is the exception: a decided row stays where it
+is, the same size with the same text. Only its buttons change: "In your library"
+(green ink, bold) or "Kept hidden" (subtext) where Show it was, and an **Undo**
+button where Keep hidden was. It isn't faded, because on this page faded reads as
+hidden. It never retires itself, so nothing moves, and the rest of its group or card isn't touched. It's gone the
+next time the page loads.
+
+### Hidden games: art on the group, not the row
+Entries sit under their base game, and the game's wide header (`cover_h`, the
+one shape nearly every game has) goes on the group's header once, never on each
+pack: a lot of packs have no art of their own and would repeat the game's over
+and over. **Every row says what the thing is**: a DLC or Game tag, the name (the
+base game's name dropped from the front) and the store's description, since a
+title alone can't tell story content from rifle skins. Worth checking shows all
+of it, Everything hidden one line; without one the row says "No description
+saved". Rows hang off the tree guide
+(see Expander) under the art, the tick on the name's line. In the list each base game is **its own box** with
+space between, header and rows on the same surface: a tinted header band read as
+striped rows, since most groups have one row. The header folds the box. An entry
+with no base game is a one-line box with its own art. Header and row buttons
+share set widths, so they line up down the page. Worth checking leaves out the
+reason ("Packs and passes") because nearly every row has the same one;
+Everything hidden, which filters by it, shows it. **Shown by you** lists what the
+user has unhidden, laid out like Worth checking but with one button, Hide it,
+where Keep hidden goes; Undo there puts it back to shown. A card is one group (one entry, if it has no
+base game), always the same size with the art at a fixed size too. Its header and
+footer stay put and a long group scrolls between them. The card stack is the shared one (`cgtPlaceCards`).
 
 ### Long-list pages: actions go in the sticky footer
 

@@ -4,7 +4,7 @@ Shared infrastructure (templates, filters, context/visual helpers) lives in
 `pages_common`; match-review routes live in `pages_match_review`; historical-import
 routes live in `pages_import`; completions routes live in `pages_completions`;
 account/settings routes live in `pages_account`; library routes live in
-`pages_library`. What remains here is auth, the home/tools dashboards, and the
+`pages_library`; the hidden-games review lives in `pages_hidden`. What remains here is auth, the home/tools dashboards, and the
 per-entry logo-position routes.
 """
 
@@ -26,6 +26,7 @@ from .pages_common import (
     get_web_user,
     templates,
 )
+from .pages_hidden import hidden_counts
 
 router = APIRouter()
 
@@ -341,6 +342,7 @@ def home_page(
             "import_counts": import_counts,
             "import_pending": sum(import_counts.values()),
             "psn_review_pending": _psn_pending(db, current_user),
+            "hidden_worth": hidden_counts(db, current_user)["worth"],
             "missing_covers": _build_lib_query(db, current_user, "", "", "default", "name", False, True, "grid_v")[0].count(),
             "achievements": _achievement_summary(db, current_user.id),
             **_base_ctx(db, current_user, request),
@@ -369,6 +371,7 @@ def tools_page(
             "steam_counts": _steam_counts(db, current_user),
             "psn_counts": _psn_counts(db, current_user),
             "psn_review_pending": _psn_pending(db, current_user),
+            "hidden_counts": hidden_counts(db, current_user),
             # The same numbers the PSN configure page's Review card shows, so
             # the two tiles say the same thing.
             "psn_review": _psn.page_counts(db, current_user) if current_user.psn_npsso else None,

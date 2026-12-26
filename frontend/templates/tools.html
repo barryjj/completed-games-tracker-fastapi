@@ -21,8 +21,11 @@
      hx-swap="outerHTML"
      hx-trigger="cgt:jobsDone from:body">
 
+  {# Each account starts a row (--account), so the cards after it can come and go
+     without moving the other one. After Steam: tools for the whole library.
+     After PSN: things coming in. #}
   {# ── Steam sync ─────────────────────────────────────────────────────── #}
-  <div class="cgt-tool-card">
+  <div class="cgt-tool-card cgt-tool-card--account">
     <div class="cgt-tool-card__title">
       {# Steam glyph from Bootstrap Icons (MIT) — matches the configure page heading. #}
       <svg xmlns="http://www.w3.org/2000/svg" width="1.2em" height="1.2em" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink:0;">
@@ -122,47 +125,29 @@
     </div>
   </div>
 
-  {# ── Spreadsheet import ─────────────────────────────────────────────── #}
+  {% if hidden_counts.all or hidden_counts.shown %}
+  {# ── Hidden games ───────────────────────────────────────────────────── #}
   <div class="cgt-tool-card">
-    <div class="cgt-tool-card__title">
-      Spreadsheet import
-    </div>
-    {% if import_pending %}
+    <div class="cgt-tool-card__title">Hidden games</div>
     <div class="cgt-tool-stats">
-      <div class="cgt-tool-stat cgt-tool-stat--yellow">
-        <div class="cgt-tool-stat__value">{{ "{:,}".format(import_pending) }}</div>
-        <div class="cgt-tool-stat__label">Imports to review</div>
+      <div class="cgt-tool-stat {{ 'cgt-tool-stat--yellow' if hidden_counts.worth else 'cgt-tool-stat--muted' }}">
+        <div class="cgt-tool-stat__value">{{ "{:,}".format(hidden_counts.worth) }}</div>
+        <div class="cgt-tool-stat__label">Worth checking</div>
+      </div>
+      <div class="cgt-tool-stat cgt-tool-stat--muted">
+        <div class="cgt-tool-stat__value">{{ "{:,}".format(hidden_counts.all) }}</div>
+        <div class="cgt-tool-stat__label">Hidden</div>
       </div>
     </div>
-    <div class="cgt-breakdown cgt-tool-card__body">
-      <a class="cgt-breakdown__row" href="/tools/import/review?tab=add_to_existing">
-        <span class="cgt-breakdown__num cgt-breakdown__num--green">{{ "{:,}".format(import_counts.add_to_existing) }}</span>
-        <span class="cgt-breakdown__label">add to existing</span>
-      </a>
-      <a class="cgt-breakdown__row" href="/tools/import/review?tab=create_new">
-        <span class="cgt-breakdown__num cgt-breakdown__num--blue">{{ "{:,}".format(import_counts.create_new) }}</span>
-        <span class="cgt-breakdown__label">create new</span>
-      </a>
-      <a class="cgt-breakdown__row" href="/tools/import/review?tab=needs_review">
-        <span class="cgt-breakdown__num cgt-breakdown__num--pink">{{ "{:,}".format(import_counts.needs_review) }}</span>
-        <span class="cgt-breakdown__label">needs review</span>
-      </a>
-    </div>
-    {% else %}
     <div class="cgt-tool-card__body text-secondary">
-      Bring in historical completions from a CSV or spreadsheet. Nothing writes to the library without review.
+      Soundtracks, costumes and passes kept out of your library.{% if hidden_counts.worth %} A few might be something you&rsquo;d play.{% endif %}
     </div>
-    {% endif %}
     <div class="cgt-tool-card__actions">
-      {% if import_pending %}
-      <a href="/tools/import/review" class="btn btn-primary btn-sm">Open review</a>
-      <a href="/tools/import" class="btn btn-surface btn-sm">Upload sheet</a>
-      {% else %}
-      <a href="/tools/import" class="btn btn-primary btn-sm">Upload sheet</a>
-      <a href="/tools/import/review" class="btn btn-surface btn-sm">Open review</a>
-      {% endif %}
+      <a href="/tools/hidden" class="btn btn-primary btn-sm">Open review</a>
+      <a href="/tools/hidden?tab=all" class="btn btn-surface btn-sm">Everything hidden</a>
     </div>
   </div>
+  {% endif %}
 
   {# ── Artwork ────────────────────────────────────────────────────────── #}
   <div class="cgt-tool-card">
@@ -194,7 +179,7 @@
   </div>
 
   {# ── PSN sync ───────────────────────────────────────────────────────── #}
-  <div class="cgt-tool-card">
+  <div class="cgt-tool-card cgt-tool-card--account">
     <div class="cgt-tool-card__title">
       {# PlayStation glyph from Bootstrap Icons (MIT) — matches the configure page heading. #}
       <svg xmlns="http://www.w3.org/2000/svg" width="1.2em" height="1.2em" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" style="flex-shrink:0;">
@@ -261,7 +246,6 @@
     </div>
   </div>
 
-
   {% if current_user.psn_npsso %}
   {# ── PSN review ─────────────────────────────────────────────────────── #}
   {# The same card the PSN configure page shows -- same numbers, same copy --
@@ -269,9 +253,51 @@
      shape of the work rather than the kinds of row: once auto-import is on,
      what remains here is whatever automation could not settle, and a list
      of kinds would be wrong the day that flips. #}
-  {% with import_review_count = psn_review.import_review_count, played_only_count = psn_review.played_only_count, review_last_added = psn_review.review_last_added %}
+  {% with review_title = "PSN review", import_review_count = psn_review.import_review_count, played_only_count = psn_review.played_only_count, review_last_added = psn_review.review_last_added %}
   {% include "partials/_psn_review_card.html" %}
   {% endwith %}
   {% endif %}
+
+  {# ── Spreadsheet import ─────────────────────────────────────────────── #}
+  <div class="cgt-tool-card">
+    <div class="cgt-tool-card__title">
+      Spreadsheet import
+    </div>
+    {% if import_pending %}
+    <div class="cgt-tool-stats">
+      <div class="cgt-tool-stat cgt-tool-stat--yellow">
+        <div class="cgt-tool-stat__value">{{ "{:,}".format(import_pending) }}</div>
+        <div class="cgt-tool-stat__label">Imports to review</div>
+      </div>
+    </div>
+    <div class="cgt-breakdown cgt-tool-card__body">
+      <a class="cgt-breakdown__row" href="/tools/import/review?tab=add_to_existing">
+        <span class="cgt-breakdown__num cgt-breakdown__num--green">{{ "{:,}".format(import_counts.add_to_existing) }}</span>
+        <span class="cgt-breakdown__label">add to existing</span>
+      </a>
+      <a class="cgt-breakdown__row" href="/tools/import/review?tab=create_new">
+        <span class="cgt-breakdown__num cgt-breakdown__num--blue">{{ "{:,}".format(import_counts.create_new) }}</span>
+        <span class="cgt-breakdown__label">create new</span>
+      </a>
+      <a class="cgt-breakdown__row" href="/tools/import/review?tab=needs_review">
+        <span class="cgt-breakdown__num cgt-breakdown__num--pink">{{ "{:,}".format(import_counts.needs_review) }}</span>
+        <span class="cgt-breakdown__label">needs review</span>
+      </a>
+    </div>
+    {% else %}
+    <div class="cgt-tool-card__body text-secondary">
+      Bring in historical completions from a CSV or spreadsheet. Nothing writes to the library without review.
+    </div>
+    {% endif %}
+    <div class="cgt-tool-card__actions">
+      {% if import_pending %}
+      <a href="/tools/import/review" class="btn btn-primary btn-sm">Open review</a>
+      <a href="/tools/import" class="btn btn-surface btn-sm">Upload sheet</a>
+      {% else %}
+      <a href="/tools/import" class="btn btn-primary btn-sm">Upload sheet</a>
+      <a href="/tools/import/review" class="btn btn-surface btn-sm">Open review</a>
+      {% endif %}
+    </div>
+  </div>
 </div>
 {% endblock %}

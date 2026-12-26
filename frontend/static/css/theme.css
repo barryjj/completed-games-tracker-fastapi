@@ -676,6 +676,9 @@ html[data-bs-theme="light"] .alert-warning { background-color: color-mix(in srgb
 .tag-dlc {
   color: var(--ctp-peach); background: color-mix(in srgb, var(--ctp-peach) 15%, transparent);
 }
+.tag-game {
+  color: var(--cgt-blue-ink, var(--ctp-blue)); background: color-mix(in srgb, var(--ctp-blue) var(--cgt-chip-wash, 15%), transparent);
+}
 .tag-collection {
   color: var(--ctp-mauve); background: color-mix(in srgb, var(--ctp-mauve) 15%, transparent);
 }
@@ -2795,6 +2798,8 @@ html[data-bs-theme="dark"] #match-tabs .badge {
   grid-auto-rows: 1fr;
   gap: 1rem;
 }
+/* An account card (Steam sync, PSN sync) always starts a row, at any width. */
+.cgt-tool-card--account { grid-column-start: 1; }
 .cgt-tool-card {
   background: var(--ctp-mantle);
   border: 1px solid var(--ctp-surface0);
@@ -4212,3 +4217,200 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius);
 }
 .cgt-select-toggle svg { vertical-align: -2px; }
+
+/* ─── Hidden games ──────────────────────────────────────────────────────────
+   Entries under their base game: a box per game in the list, or a card. The art
+   is on the header, once, not on every row; only an entry with no base game
+   carries its own. Same row markup in both.
+   --cgt-hid-art-x is where the art starts, and the tree guide hangs just inside
+   its left edge. */
+.cgt-hid-group {
+  --cgt-hid-art-x: 2.75rem;  /* padding, 1rem chevron slot, gap */
+  background: var(--ctp-mantle);
+  border: 1px solid var(--ctp-surface0);
+  border-radius: 6px;
+}
+.cgt-hid-group + .cgt-hid-group { margin-top: .6rem; }
+
+.cgt-hid-head {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .6rem 1rem;
+}
+
+.cgt-hid-fold {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.cgt-hid-fold > .cgt-disclosure { margin: 0 .29rem; color: var(--ctp-subtext); }
+
+.cgt-hid-head__text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Steam's wide header is 460x215, and it is the one shape nearly every game has. */
+.cgt-hid-art {
+  flex: none;
+  width: 92px;
+  aspect-ratio: 460 / 215;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--ctp-surface1);
+}
+.cgt-hid-art--card { width: 184px; border-radius: 6px; }
+.cgt-hid-art > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Buttons and name share a first line, and the description runs under it. */
+.cgt-hid-row {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  padding: .5rem 1rem;
+}
+.cgt-hid-row__text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: .5rem;
+  flex: 1;
+  min-width: 0;
+  padding: .2rem .5rem .2rem 0;
+}
+.cgt-hid-row__text > .tag-badge { margin-right: 0; }
+.cgt-hid-row__name { font-weight: 500; }
+/* What says whether it's something to play, and often only at the end, so
+   the other tabs show all of it. Everything hidden is for looking things up: one
+   line. */
+.cgt-hid-row__desc {
+  flex: 0 0 100%;
+  font-size: .85rem;
+  color: var(--ctp-subtext);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cgt-hid--full .cgt-hid-row__desc { white-space: normal; }
+.cgt-hid-row__note {
+  font-size: .8rem;
+  color: var(--ctp-subtext);
+}
+/* Nearly all packs outside Everything hidden, so the reason says nothing. */
+.cgt-hid--full .cgt-hid-row__why { display: none; }
+/* What a decision leaves where Show it was. Same width, any extra spilling left
+   into the gap, so the text beside it never rewraps. Nothing fades: on this page
+   faded reads as hidden. */
+.cgt-hid-row__state {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+  width: 5rem;
+  font-size: .8rem;
+  line-height: calc(1.8125rem + 2px);  /* a btn-sm's height */
+  white-space: nowrap;
+  color: var(--ctp-subtext);
+}
+.cgt-hid-row__state--shown { color: var(--cgt-green-ink, var(--ctp-green)); font-weight: 600; }
+
+/* The match page's tree guide (.cgt-result-row__sources), drawn by the rows so
+   the rule stops at the last one's tick. */
+.cgt-hid-kids {
+  margin-left: calc(var(--cgt-hid-art-x) + 1rem);
+  padding-bottom: .4rem;
+}
+.cgt-hid-kids > .cgt-hid-row { position: relative; padding-left: 1.5rem; }
+.cgt-hid-kids > .cgt-hid-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid var(--ctp-surface1);
+}
+/* The tick meets the name's line, not the middle: descriptions run long. */
+.cgt-hid-kids > .cgt-hid-row:last-child::before { bottom: auto; height: 1.45rem; }
+.cgt-hid-kids > .cgt-hid-row::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(1.45rem - 1px);
+  width: 1rem;
+  border-top: 2px solid var(--ctp-surface1);
+}
+
+/* Set widths, so a header's buttons sit right above its rows' and every box
+   lines up with the next. A row with no Keep button leaves its place empty. */
+.cgt-hid-btn-show { width: 5rem; white-space: nowrap; }
+.cgt-hid-btn-keep { width: 8.5rem; white-space: nowrap; }
+.cgt-hid-row > .cgt-hid-btn-show:last-child { margin-right: 9rem; }
+/* Hide it, on its own: leaves room for the word that will sit beside its Undo. */
+.cgt-hid-row__text + .cgt-hid-btn-keep { margin-left: 5.5rem; }
+
+.cgt-hid-check { display: none; margin: .45rem .25rem 0 0; flex: none; }
+.cgt-hid-selecting .cgt-hid-check { display: block; }
+.cgt-hid-check:disabled { visibility: hidden; }  /* decided: keeps its place */
+
+/* No base game: one line, its art in line with the headers' and the checkbox
+   where their chevron is. */
+.cgt-hid-group--alone > .cgt-hid-row { padding: .6rem 1rem .6rem var(--cgt-hid-art-x); }
+.cgt-hid-group--alone .cgt-hid-art { margin-right: .25rem; }
+.cgt-hid-group--alone .cgt-hid-row__name { font-weight: 600; }
+.cgt-hid-group--alone .cgt-hid-check { width: 1rem; margin: .45rem .25rem 0 -1.75rem; }
+
+.cgt-hid-more {
+  padding: 1rem;
+  text-align: center;
+  color: var(--ctp-subtext);
+}
+
+/* Cards: one size for all of them, so Back and Skip never move. The header and
+   footer stay put and a long group scrolls between them, fading out at the
+   bottom because macOS hides the scrollbar. */
+.cgt-match-stage--hidden { --cgt-card-w: min(760px, 100%); height: 500px; }
+.cgt-hid-card {
+  --cgt-hid-art-x: 1rem;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.cgt-hid-card > .cgt-hid-head,
+.cgt-hid-card__footer { flex: none; }
+.cgt-hid-card__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 1.5rem;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 1.5rem), transparent);
+}
+.cgt-hid-card > .cgt-hid-head { padding: 1rem; }
+.cgt-hid-card__title { font-size: 1.15rem; font-weight: 600; }
+
+/* The card is the entry here, so its one row doesn't say the name again. */
+.cgt-hid-card--alone .cgt-hid-row__name,
+.cgt-hid-card--alone .cgt-hid-row .cgt-hid-art { display: none; }
+
+.cgt-hid-card__footer {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .75rem 1rem;
+  border-top: 1px solid var(--ctp-surface1);
+}

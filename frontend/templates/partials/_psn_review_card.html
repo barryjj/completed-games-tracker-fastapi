@@ -1,9 +1,9 @@
 {# Review card on the PSN configure page. Included by the page and swapped
    out-of-band by the report partial after a row action, so the count moves
    without a reload. Expects import_review_count, played_only_count,
-   review_last_added. #}
+   review_last_added; review_title where the page isn't PSN's own. #}
 <div class="cgt-tool-card{% if not import_review_count and not played_only_count %} cgt-tool-card--muted{% endif %}">
-  <div class="cgt-tool-card__title">Review</div>
+  <div class="cgt-tool-card__title">{{ review_title or "Review" }}</div>
   <div class="cgt-tool-stats">
     <div class="cgt-tool-stat {{ 'cgt-tool-stat--yellow' if import_review_count else 'cgt-tool-stat--muted' }}">
       <div class="cgt-tool-stat__value">{{ "{:,}".format(import_review_count) }}</div>

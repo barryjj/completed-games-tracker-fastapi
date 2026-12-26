@@ -86,6 +86,12 @@
         <span class="cgt-breakdown__label">PSN · needs a decision</span>
       </a>
       {% endif %}
+      {% if hidden_worth %}
+      <a class="cgt-breakdown__row" href="/tools/hidden">
+        <span class="cgt-breakdown__num cgt-breakdown__num--yellow">{{ "{:,}".format(hidden_worth) }}</span>
+        <span class="cgt-breakdown__label">hidden &middot; worth checking</span>
+      </a>
+      {% endif %}
       {% if missing_covers %}
       <a class="cgt-breakdown__row" href="/library?missing_art=true">
         <span class="cgt-breakdown__num cgt-breakdown__num--muted">{{ "{:,}".format(missing_covers) }}</span>
@@ -93,7 +99,7 @@
       </a>
       {% endif %}
     </div>
-    {% if not pending_matches and not import_pending and not psn_review_pending and not missing_covers %}
+    {% if not pending_matches and not import_pending and not psn_review_pending and not hidden_worth and not missing_covers %}
     <div class="cgt-tool-card__body text-secondary">All caught up.</div>
     {% endif %}
   </div>

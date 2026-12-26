@@ -1,0 +1,35 @@
+{# The list: a box per base game, its rows hanging off a tree guide under the
+   art. An entry with no base game is a box of one line. A group split across two
+   loads: its rows go into the box already on screen (hx-swap-oob), and the rest
+   of the answer takes the Loading line's place. #}
+{% for g in groups %}
+{% if loop.first and continues %}
+<div hx-swap-oob="beforeend:#hid-kids-{{ g.key }}">{% for r in g.rows %}{% include "partials/_hidden_row.html" %}{% endfor %}</div>
+{% elif g.alone %}
+<div class="cgt-hid-group cgt-hid-group--alone" data-hid-group="{{ g.key }}">
+  {% for r in g.rows %}{% include "partials/_hidden_row.html" %}{% endfor %}
+</div>
+{% else %}
+<div class="cgt-hid-group" data-hid-group="{{ g.key }}">
+  <div class="cgt-hid-head">
+    <button type="button" class="cgt-hid-fold" aria-expanded="true" aria-controls="hid-kids-{{ g.key }}" onclick="hidFold(this)">
+      <span class="cgt-disclosure" aria-hidden="true"></span>
+      <span class="cgt-hid-art">{% if g.art %}<img src="{{ g.art }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
+      <span class="cgt-hid-head__text">
+        <span class="fw-semibold">{{ g.title }}</span>
+        {% if tab != "all" and g.rows|length > 1 %}{% with left, done = ("shown", "All hidden") if tab == "shown" else ("to check", "All decided") %}<span class="text-secondary small" data-hid-left="{{ left }}" data-hid-done="{{ done }}">{{ g.rows|length }} {{ left }}</span>{% endwith %}{% endif %}
+      </span>
+    </button>
+    {% if tab != "all" %}{% include "partials/_hidden_group_buttons.html" %}{% endif %}
+  </div>
+  <div class="cgt-hid-kids" id="hid-kids-{{ g.key }}">
+    {% for r in g.rows %}{% include "partials/_hidden_row.html" %}{% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endfor %}
+{% if more_url %}
+{# intersect, not revealed: folding a long group can bring this into view
+   without a scroll. #}
+<div class="cgt-hid-more" hx-get="{{ more_url }}" hx-trigger="intersect once" hx-swap="outerHTML">Loading&hellip;</div>
+{% endif %}

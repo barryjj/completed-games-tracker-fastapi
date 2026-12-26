@@ -135,7 +135,7 @@ Always use the project-local `.venv`, never a global Python.
 ### Run
 
 ```bash
-.venv/bin/python -m uvicorn backend.main:app --reload
+.venv/bin/python -m uvicorn backend.main:app --reload --reload-dir backend
 ```
 
 Then open <http://127.0.0.1:8000> and create an account. On startup the app runs any

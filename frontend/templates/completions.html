@@ -268,8 +268,10 @@ function resetCompletionForm() {
   var GRID_SIZE_KEY_H = 'cgt-completions-grid-size-h';
   var BORDERLESS_KEY = 'cgt-completions-grid-borderless';
 
-  var urlParams = new URLSearchParams(window.location.search);
-  var viewMode = urlParams.get('view_mode') || 'list';
+  // From the server, as on the library page: the mode usually comes from the
+  // cookie, so the URL often doesn't name it. Reading the URL gave horizontal
+  // covers the vertical size and slider range on any plain /completions visit.
+  var viewMode = {{ view_mode | tojson }};
 
   function applyGap(px) { document.documentElement.style.setProperty('--cgt-grid-gap', px + 'px'); }
   function applySize(px) { document.documentElement.style.setProperty('--cgt-grid-card-min', px + 'px'); }
@@ -319,7 +321,7 @@ function resetCompletionForm() {
   var sizeEl = document.getElementById('comp-grid-size');
   if (sizeEl) {
     if (viewMode === 'grid_h') {
-      sizeEl.min = 200; sizeEl.max = 480; sizeEl.step = 20;
+      sizeEl.min = 100; sizeEl.max = 480; sizeEl.step = 10;
       sizeEl.value = savedSize || 280;
     } else {
       sizeEl.min = 100; sizeEl.max = 320; sizeEl.step = 10;

@@ -1,0 +1,35 @@
+{# One hidden entry. Same markup in the list and on a card, and the same again
+   out-of-band after a click: only this row changes, never the group or card
+   around it. A decided row keeps its size and its words: only the buttons
+   change, to what happened and an Undo. #}
+<div class="cgt-hid-row" id="hid-{{ r.id }}"
+     data-id="{{ r.id }}" data-state="{{ r.state }}"
+     {%- if oob %} hx-swap-oob="true"{% endif %}>
+  <input class="form-check-input cgt-hid-check" type="checkbox" value="{{ r.id }}" onchange="hidBulkSync()"
+         aria-label="Select {{ r.title }}"{% if r.state != 'open' %} disabled{% endif %}>
+  {% if not r.group %}
+  <span class="cgt-hid-art">{% if r.thumb %}<img src="{{ r.thumb }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
+  {% endif %}
+  <span class="cgt-hid-row__text">
+    <span class="tag-badge {{ 'tag-game' if r.is_game else 'tag-dlc' }}">{{ "Game" if r.is_game else "DLC" }}</span>
+    <span class="cgt-hid-row__name" title="{{ r.title }}">{{ r.name }}</span>
+    <span class="cgt-hid-row__note"><span class="cgt-hid-row__why">{{ r.reason }}{% if r.extra %} &middot; {% endif %}</span>{{ r.extra }}</span>
+    {% if r.description %}<span class="cgt-hid-row__desc">{{ r.description | html_unescape }}</span>
+    {% elif r.why != "unnamed" %}<span class="cgt-hid-row__desc fst-italic">No description saved</span>{% endif %}
+  </span>
+  {% if r.state == 'open' and r.showing %}
+  <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" hx-post="/tools/hidden/decide" hx-swap="none"
+          hx-vals='{"ids": "{{ r.id }}", "action": "keep"}' hx-disabled-elt="this">Hide it</button>
+  {% elif r.state == 'open' %}
+  <button type="button" class="btn btn-sm btn-primary cgt-hid-btn-show" hx-post="/tools/hidden/decide" hx-swap="none"
+          hx-vals='{"ids": "{{ r.id }}", "action": "show"}' hx-disabled-elt="this">Show it</button>
+  {% if not r.by_hand %}
+  <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" hx-post="/tools/hidden/decide" hx-swap="none"
+          hx-vals='{"ids": "{{ r.id }}", "action": "keep"}' hx-disabled-elt="this">Keep hidden</button>
+  {% endif %}
+  {% else %}
+  <span class="cgt-hid-row__state{% if r.state == 'shown' %} cgt-hid-row__state--shown{% endif %}">{{ "In your library" if r.state == 'shown' else "Hidden" if r.was == 'shown' else "Kept hidden" }}</span>
+  <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" hx-post="/tools/hidden/decide" hx-swap="none"
+          hx-vals='{"ids": "{{ r.id }}", "action": "undo", "was": "{{ r.was }}"}' hx-disabled-elt="this">Undo</button>
+  {% endif %}
+</div>

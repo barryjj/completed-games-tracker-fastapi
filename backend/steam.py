@@ -8,7 +8,7 @@ import secrets
 import time
 
 import httpx
-from sqlalchemy import Integer, cast
+from sqlalchemy import Integer, cast, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from . import models
@@ -351,7 +351,8 @@ def _import_owned_games(db: Session, user: models.User, games: list[dict]) -> di
 def _import_dlc(db: Session, user: models.User, dlc_appids: set[int], app_names: dict[int, str]) -> dict:
     """
     Upsert DLC entries for the given app IDs.
-    - Existing releases: mark game.is_dlc=True unless the flag was set by hand;
+    - Existing releases: mark game.is_dlc=True unless the flag was set by hand
+      or Steam types the app as a game;
       ensure user has a library entry.
     - New releases: create Game (is_dlc=True) + GameRelease + UserLibraryEntry.
     Does NOT commit.
@@ -379,7 +380,9 @@ def _import_dlc(db: Session, user: models.User, dlc_appids: set[int], app_names:
         release = existing_releases.get(appid_str)
 
         if release is not None:
-            if not release.game.is_dlc and not release.game.is_dlc_user_set:
+            # Missing from the games list isn't proof: Steam leaves out plenty of
+            # real games (delisted, free and never played), so its type wins.
+            if not release.game.is_dlc and not release.game.is_dlc_user_set and _steam_type(release) != "game":
                 _mark_dlc(release.game)
                 newly_marked += 1
             if release.id not in user_release_ids:
@@ -440,6 +443,9 @@ def _import_dlc(db: Session, user: models.User, dlc_appids: set[int], app_names:
 
         if (i + 1) % FLUSH_EVERY == 0:
             db.flush()
+
+    db.flush()
+    settle_dlc(db)
 
     return {
         "dlc_total": len(dlc_appids),
@@ -850,6 +856,18 @@ def _apply_auto_hide(release: models.GameRelease, details: dict | None) -> None:
             entry.is_hidden = False
 
 
+def _backfill_title(game: models.Game, name: str | None) -> None:
+    """Name a game the sync could only call "App 356474", because the appid
+    wasn't in the Steam catalog. A display name set by hand stays."""
+    real_name = (name or "").strip()
+    if not real_name or not re.match(r"^App \d+$", game.title):
+        return
+    game.title = real_name
+    if not game.display_name_user_set:
+        cleaned = _clean_title(real_name)
+        game.display_name = cleaned if cleaned != real_name else None
+
+
 def apply_appdetails(db: Session, release: models.GameRelease, details: dict) -> None:
     """Store a fetched appdetails payload and everything that follows from it.
     Shared by the enrichment worker and the per-entry refresh. Does NOT commit."""
@@ -861,18 +879,7 @@ def apply_appdetails(db: Session, release: models.GameRelease, details: dict) ->
 
     game = release.game
 
-    # Title backfill from appdetails. Sync-time fallback when an
-    # appid wasn't in the Steam catalog cache stamps the title as
-    # f"App {appid}" — appdetails has the real name (DLC's "Deluxe
-    # Upgrade Pack" etc.), so use it once we have it. Respect manual
-    # overrides via display_name_user_set.
-    real_name = (details.get("name") or "").strip()
-    if real_name and game.title.startswith("App ") and game.title[4:].strip().isdigit():
-        game.title = real_name
-        if not game.display_name_user_set:
-            cleaned = _clean_title(real_name)
-            game.display_name = cleaned if cleaned != real_name else None
-
+    _backfill_title(game, details.get("name"))
     _reconcile_dlc(release, details)
 
     # Link DLC to its base game if not already linked — but respect
@@ -1002,6 +1009,129 @@ def enrich_next_batch(db: Session, batch_size: int = 5) -> int:
         time.sleep(_ENRICH_SLEEP_OK)
 
     return _pending_count(db)
+
+
+# ─── Base games the store won't name ───────────────────────────────────────
+# The store API answers success=false once an app has no store page: anything
+# delisted, and packs only ever sold inside a bundle (LEGO DC Super-Villains'
+# Aquaman packs). Steam's own app records, the ones the client reads, still say
+# what each belongs to. steamcmd.net is a public, read-only mirror of them.
+
+_APP_INFO_URL = "https://api.steamcmd.net/v1/info/{appid}"
+_APP_INFO_SLEEP = 2.0  # one person's free service: no faster than the store
+
+
+def _fetch_app_info(appid: int) -> dict:
+    """An app's name, type and base game from Steam's app records, each "" when
+    the records don't say. Raises on any failure, so the caller can try later.
+
+    Deliberately without _HEADERS: it isn't Valve's, and gets an appid only."""
+    resp = httpx.get(_APP_INFO_URL.format(appid=appid), timeout=20)
+    resp.raise_for_status()
+    body = resp.json()
+    if body.get("status") != "success":
+        raise ValueError(f"app info lookup answered {body.get('status')!r}")
+    app = (body.get("data") or {}).get(str(appid)) or {}
+    common, extended = app.get("common") or {}, app.get("extended") or {}
+    return {
+        "name": str(common.get("name") or ""),
+        "type": str(common.get("type") or ""),
+        "parent": str(common.get("parent") or extended.get("dlcforappid") or ""),
+    }
+
+
+def _without_base_game(db: Session):
+    """Steam DLC with no base game that the store has already been asked about
+    and the app records haven't."""
+    return (
+        db.query(models.GameRelease)
+        .join(models.GameRelease.game)
+        .filter(
+            models.GameRelease.source == "steam",
+            models.GameRelease.metadata_fetched_at.isnot(None),
+            models.Game.is_dlc.is_(True),
+            models.Game.parent_id.is_(None),
+            models.Game.parent_id_user_set.is_(False),
+            func.json_type(models.GameRelease.raw_data, "$.app_info").is_(None),
+        )
+    )
+
+
+def _steam_type(release: models.GameRelease) -> str:
+    """What Steam says an app is, lowercase, "" when it doesn't. The app records
+    come first: the store calls tools like OBS Studio games."""
+    raw = release.raw_data or {}
+    return str((raw.get("app_info") or {}).get("type") or (raw.get("appdetails") or {}).get("type") or "").casefold()
+
+
+def _settle_release(db: Session, release: models.GameRelease) -> None:
+    """Link a DLC without a base game to the one Steam's app records name, or
+    clear the flag if Steam says it's a game. Hand-set values win."""
+    game = release.game
+    if not game.is_dlc or game.parent_id is not None:
+        return
+    raw = release.raw_data or {}
+    parent_appid = (raw.get("app_info") or {}).get("parent")
+    if _steam_type(release) == "game":
+        # Not linked even if a parent is named: a parent would make the DLC
+        # flag permanent. Keeps the flag on betas and friend's passes.
+        _reconcile_dlc(release, {**(raw.get("appdetails") or {}), "type": "game"})
+    elif parent_appid and not game.parent_id_user_set:
+        parent = db.query(models.GameRelease).filter_by(source="steam", external_id=parent_appid).first()
+        if parent and parent.game_id != release.game_id:
+            game.parent_id = parent.game_id
+
+
+def settle_dlc(db: Session) -> None:
+    """_settle_release for every DLC without a base game that Steam has given
+    an answer for, including one whose base game has only now been added.
+    Does NOT commit."""
+    raw = models.GameRelease.raw_data
+    releases = (
+        db.query(models.GameRelease)
+        .join(models.GameRelease.game)
+        .filter(
+            models.GameRelease.source == "steam",
+            models.Game.is_dlc.is_(True),
+            models.Game.parent_id.is_(None),
+            or_(
+                func.lower(func.json_extract(raw, "$.app_info.type")) == "game",
+                func.json_extract(raw, "$.appdetails.type") == "game",
+                func.json_extract(raw, "$.app_info.parent") != "",
+            ),
+        )
+        .all()
+    )
+    for release in releases:
+        _settle_release(db, release)
+
+
+def link_dlc_parents(db: Session, batch_size: int = 5) -> int:
+    """Ask Steam's app records about the next few DLC without a base game.
+    The answer is kept in raw_data["app_info"], so each is asked once.
+    Returns how many are left; raises if the service can't be reached."""
+    settle_dlc(db)
+    db.commit()
+    # Any order: one app that always errors can't hold up the rest.
+    releases = _without_base_game(db).order_by(func.random()).limit(batch_size).all()
+    for release in releases:
+        info = _fetch_app_info(int(release.external_id or 0))
+        # A sync or a hand edit may have landed while that was in flight.
+        db.refresh(release)
+        db.refresh(release.game)
+        release.raw_data = {**(release.raw_data or {}), "app_info": info}
+        nameless = re.match(r"^App \d+$", release.game.title)
+        _backfill_title(release.game, info.get("name"))
+        _settle_release(db, release)
+        if nameless:
+            # Having no name is what hid it, so judge it again by the real one.
+            hide = _should_auto_hide(release.game.title, {"type": _steam_type(release)}, release.game.is_dlc)
+            for entry in release.library_entries:
+                if not entry.is_hidden_user_set:
+                    entry.is_hidden = hide
+        db.commit()
+        time.sleep(_APP_INFO_SLEEP)
+    return _without_base_game(db).count()
 
 
 def _pending_count(db: Session) -> int:

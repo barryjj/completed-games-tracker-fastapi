@@ -1,0 +1,6 @@
+{# The answer to a decision: the rows it was about and the tab counts, all
+   out-of-band. Group counts and buttons are worked out on the page (hidSync). #}
+{% for r in rows %}{% with oob = True %}{% include "partials/_hidden_row.html" %}{% endwith %}{% endfor %}
+<span class="badge bg-secondary ms-1" id="hid-count-worth" hx-swap-oob="true">{{ "{:,}".format(counts.worth) }}</span>
+<span class="badge bg-secondary ms-1" id="hid-count-all" hx-swap-oob="true">{{ "{:,}".format(counts.all) }}</span>
+<span class="badge bg-secondary ms-1" id="hid-count-shown" hx-swap-oob="true">{{ "{:,}".format(counts.shown) }}</span>
