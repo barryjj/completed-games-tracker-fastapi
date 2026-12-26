@@ -4,7 +4,8 @@ Auto-hide keeps things that aren't games (soundtracks, costumes, passes) out of
 the library and the completion search. It works from titles, so now and then it
 hides something you'd play. This page asks one question per entry -- is this
 something you'd play? -- and records the answer in is_hidden_user_set, which
-auto-hide never overrides.
+auto-hide never overrides. A third tab lists what you've shown, to change your
+mind about.
 
 Nothing here is specific to Steam. Steam is simply the only source that
 auto-hides anything today.
@@ -18,7 +19,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import Response
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, aliased, joinedload, selectinload
 
 from . import models
@@ -65,10 +66,11 @@ class HiddenRow:
     is_game: bool  # tagged Game rather than DLC
     group: int  # the base game's id; 0 when there isn't one
     group_title: str
-    by_hand: bool
+    by_hand: bool  # hidden, and by the user
+    showing: bool  # not hidden: a row on "Shown by you"
     worth: bool
     state: str = "open"  # open | shown | kept -- the last two only right after a click
-    was: str = "auto"  # auto | hand -- what Undo puts back
+    was: str = "auto"  # auto | hand | shown -- what Undo puts back
     thumb: str | None = None
     description: str = ""  # the store's own words: what says whether it's playable
 
@@ -110,8 +112,14 @@ def _worth_checking(title: str, name: str, why: str, app_type: str, playtime: in
     return why in ("packs", "skins") and bool(_PACK_RE.search(name) and _PLAYABLE_RE.search(name))
 
 
-def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | None = None) -> list[HiddenRow]:
-    """Hidden entries in display order, or exactly `ids` whether hidden or not.
+def _shown_by_user():
+    """Entries the user has unhidden, here or from the library."""
+    return and_(models.UserLibraryEntry.is_hidden.is_(False), models.UserLibraryEntry.is_hidden_user_set.is_(True))
+
+
+def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | None = None, shown: bool = False) -> list[HiddenRow]:
+    """Hidden entries in display order, or with `shown` the ones the user has
+    unhidden, or exactly `ids` whether hidden or not.
 
     Columns rather than objects: this runs over every hidden entry for a count,
     and raw_data is large."""
@@ -120,6 +128,7 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
         db.query(
             models.UserLibraryEntry.id,
             models.UserLibraryEntry.playtime_minutes,
+            models.UserLibraryEntry.is_hidden,
             models.UserLibraryEntry.is_hidden_user_set,
             models.Game.title,
             models.Game.display_name,
@@ -137,14 +146,17 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
     )
     if ids is not None:
         query = query.filter(models.UserLibraryEntry.id.in_(ids))
+    elif shown:
+        query = query.filter(_shown_by_user())
     else:
         query = query.filter(models.UserLibraryEntry.is_hidden.is_(True))
     if q.strip():
         query = query.filter(models.title_search(q.strip(), models.Game.title, models.Game.display_name, parent.title, parent.display_name))
 
     rows = []
-    for entry_id, playtime, by_hand, raw_title, display, is_dlc, parent_id, parent_title, parent_display, app_type in query:
+    for entry_id, playtime, hidden, user_set, raw_title, display, is_dlc, parent_id, parent_title, parent_display, app_type in query:
         title = display or raw_title or ""
+        by_hand = hidden and user_set
         base = parent_display or parent_title or ""
         name = _short_name(title, base)
         app_type = app_type or ""
@@ -161,6 +173,7 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
                 group=parent_id or 0,
                 group_title=base,
                 by_hand=by_hand,
+                showing=not hidden,
                 worth=not by_hand and _worth_checking(title, name, why, app_type, playtime or 0),
                 was="hand" if by_hand else "auto",
             )
@@ -170,11 +183,13 @@ def _load_rows(db: Session, user: models.User, *, q: str = "", ids: list[int] | 
 
 
 def hidden_counts(db: Session, user: models.User) -> dict:
-    """How many are worth checking, how many are hidden, and how many of each
-    kind: for the tabs, the filter, and the Tools and Home cards."""
+    """How many are worth checking, how many are hidden, how many of each kind,
+    and how many the user has shown: for the tabs, the filter, and the Tools and
+    Home cards."""
     rows = _load_rows(db, user)
     whys = Counter(r.why for r in rows)
-    return {"worth": sum(r.worth for r in rows), "all": len(rows), "whys": {k: whys[k] for k in WHYS}}
+    shown = db.query(models.UserLibraryEntry.id).filter(models.UserLibraryEntry.user_id == user.id, _shown_by_user()).count()
+    return {"worth": sum(r.worth for r in rows), "all": len(rows), "whys": {k: whys[k] for k in WHYS}, "shown": shown}
 
 
 def _add_details(db: Session, user: models.User, rows: list[HiddenRow]) -> dict[int, str]:
@@ -267,9 +282,10 @@ def hidden_page(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
-    """Two tabs: the handful auto-hide may have got wrong, as a list or cards,
-    and everything hidden, as a list to look things up in."""
-    tab = tab if tab in ("worth", "all") else "worth"
+    """Three tabs: the handful auto-hide may have got wrong, as a list or cards;
+    everything hidden, as a list to look things up in; and what the user has
+    shown, to hide again."""
+    tab = tab if tab in ("worth", "all", "shown") else "worth"
     why = why if why in WHYS else ""
     chosen = _resolve_view_mode(request, view, "cgt-hidden-view", {"list", "card"})
     # Cards are for working through a queue; 3,000 soundtracks aren't one.
@@ -278,6 +294,8 @@ def hidden_page(
     more = None
     if tab == "all":
         rows, more = _everything_page(db, current_user, q, why)
+    elif tab == "shown":
+        rows = _load_rows(db, current_user, q=q, shown=True)
     else:
         rows = [r for r in _load_rows(db, current_user, q=q) if r.worth]
     art = _add_details(db, current_user, rows)
@@ -350,12 +368,12 @@ def hidden_decide(
 
     restores = {}
     for entry in entries:
-        restores[entry.id] = "hand" if entry.is_hidden and entry.is_hidden_user_set else "auto"
+        restores[entry.id] = "auto" if not entry.is_hidden_user_set else "hand" if entry.is_hidden else "shown"
         if action == "undo":
             # Only ever undoes an answer; an entry nobody answered is left be.
             if entry.is_hidden_user_set:
-                entry.is_hidden = True
-                entry.is_hidden_user_set = was == "hand"
+                entry.is_hidden = was != "shown"
+                entry.is_hidden_user_set = was in ("hand", "shown")
         else:
             entry.is_hidden = action == "keep"
             entry.is_hidden_user_set = True

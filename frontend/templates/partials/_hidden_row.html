@@ -17,7 +17,10 @@
     {% if r.description %}<span class="cgt-hid-row__desc">{{ r.description | html_unescape }}</span>
     {% elif r.why != "unnamed" %}<span class="cgt-hid-row__desc fst-italic">No description saved</span>{% endif %}
   </span>
-  {% if r.state == 'open' %}
+  {% if r.state == 'open' and r.showing %}
+  <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" hx-post="/tools/hidden/decide" hx-swap="none"
+          hx-vals='{"ids": "{{ r.id }}", "action": "keep"}' hx-disabled-elt="this">Hide it</button>
+  {% elif r.state == 'open' %}
   <button type="button" class="btn btn-sm btn-primary cgt-hid-btn-show" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='{"ids": "{{ r.id }}", "action": "show"}' hx-disabled-elt="this">Show it</button>
   {% if not r.by_hand %}
@@ -25,7 +28,7 @@
           hx-vals='{"ids": "{{ r.id }}", "action": "keep"}' hx-disabled-elt="this">Keep hidden</button>
   {% endif %}
   {% else %}
-  <span class="cgt-hid-row__state{% if r.state == 'shown' %} cgt-hid-row__state--shown{% endif %}">{{ "In your library" if r.state == 'shown' else "Kept hidden" }}</span>
+  <span class="cgt-hid-row__state{% if r.state == 'shown' %} cgt-hid-row__state--shown{% endif %}">{{ "In your library" if r.state == 'shown' else "Hidden" if r.was == 'shown' else "Kept hidden" }}</span>
   <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='{"ids": "{{ r.id }}", "action": "undo", "was": "{{ r.was }}"}' hx-disabled-elt="this">Undo</button>
   {% endif %}

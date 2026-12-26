@@ -1,13 +1,16 @@
 {# Whole-group actions, for the rows still undecided. hidSync shows them only
    while there are two or more, and swaps in Undo all once every row is decided.
    The ids are read at the click, so rows already decided are left alone. #}
+{% set showing = tab == "shown" %}
 <span class="d-flex gap-2 text-nowrap" data-hid-actions="{{ g.key }}">
+  {% if not showing %}
   <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-show" data-when="open" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='js:{ids: hidIds("{{ g.key }}", true), action: "show"}'
           {% if g.rows|length < 2 %}hidden{% endif %}>Show all</button>
+  {% endif %}
   <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" data-when="open" hx-post="/tools/hidden/decide" hx-swap="none"
           hx-vals='js:{ids: hidIds("{{ g.key }}", true), action: "keep"}'
-          {% if g.rows|length < 2 %}hidden{% endif %}>Keep all hidden</button>
+          {% if g.rows|length < 2 %}hidden{% endif %}>{{ "Hide all" if showing else "Keep all hidden" }}</button>
   <button type="button" class="btn btn-sm btn-surface cgt-hid-btn-keep" data-when="done" hx-post="/tools/hidden/decide" hx-swap="none"
-          hx-vals='js:{ids: hidIds("{{ g.key }}", false), action: "undo"}' hidden>Undo all</button>
+          hx-vals='js:{ids: hidIds("{{ g.key }}", false), action: "undo", was: "{{ 'shown' if showing else 'auto' }}"}' hidden>Undo all</button>
 </span>

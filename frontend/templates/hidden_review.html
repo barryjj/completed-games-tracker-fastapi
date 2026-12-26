@@ -7,6 +7,7 @@
   <h4 class="mb-0">Hidden games</h4>
   <p class="text-secondary small mb-0">
     {% if tab == "worth" %}Hidden automatically, but these might be something you&rsquo;d play. Keep one hidden and it won&rsquo;t be asked about again.
+    {% elif tab == "shown" %}Everything you&rsquo;ve unhidden, here or from the library. Hide anything that turned out not to belong.
     {% else %}Everything kept out of your library and the completion search.{% endif %}
   </p>
 </div>
@@ -14,6 +15,7 @@
 <div class="btn-group btn-group-sm mb-3" role="group">
   <a class="btn btn-surface{% if tab == 'worth' %} active{% endif %}" href="/tools/hidden">Worth checking <span class="badge bg-secondary ms-1" id="hid-count-worth">{{ "{:,}".format(counts.worth) }}</span></a>
   <a class="btn btn-surface{% if tab == 'all' %} active{% endif %}" href="/tools/hidden?tab=all">Everything hidden <span class="badge bg-secondary ms-1" id="hid-count-all">{{ "{:,}".format(counts.all) }}</span></a>
+  <a class="btn btn-surface{% if tab == 'shown' %} active{% endif %}" href="/tools/hidden?tab=shown">Shown by you <span class="badge bg-secondary ms-1" id="hid-count-shown">{{ "{:,}".format(counts.shown) }}</span></a>
 </div>
 
 <form id="hid-filters" class="d-flex align-items-center gap-2 flex-wrap mb-3"
@@ -39,16 +41,18 @@
          placeholder="Search title&hellip;" value="{{ q }}" autocomplete="off">
 </form>
 
-<div id="hid-content"{% if tab == "worth" %} class="cgt-hid--worth"{% endif %}>{% include "partials/_hidden_content.html" %}</div>
+<div id="hid-content"{% if tab != "all" %} class="cgt-hid--full"{% endif %}>{% include "partials/_hidden_content.html" %}</div>
 
 <div class="cgt-sticky-actions">
   <div id="hid-bulk-bar" class="d-flex align-items-center gap-2 me-auto" hidden>
     <span class="small text-secondary"><span id="hid-bulk-count">0</span> selected</span>
     <button type="button" class="btn btn-sm btn-surface" onclick="hidSelectAll()">Select all</button>
+    {% if tab != "shown" %}
     <button type="button" class="btn btn-sm btn-primary" data-hid-bulk disabled hx-post="/tools/hidden/decide" hx-swap="none"
             hx-vals='js:{ids: hidChecked(), action: "show"}'>Show selected</button>
+    {% endif %}
     <button type="button" class="btn btn-sm btn-surface" data-hid-bulk disabled hx-post="/tools/hidden/decide" hx-swap="none"
-            hx-vals='js:{ids: hidChecked(), action: "keep"}'>Keep selected hidden</button>
+            hx-vals='js:{ids: hidChecked(), action: "keep"}'>{{ "Hide selected" if tab == "shown" else "Keep selected hidden" }}</button>
   </div>
   <button type="button" id="hid-back-to-top" class="btn btn-surface btn-sm"
           onclick="window.scrollTo({top:0,behavior:'smooth'})" hidden>&uarr;</button>
@@ -79,8 +83,8 @@
       var rows = rowsOf(g.dataset.hidGroup), open = rows.filter(isOpen).length;
       var left = g.querySelector('[data-hid-left]');
       if (left) {
-        left.textContent = !open ? 'All decided'
-          : open === rows.length ? open + ' to check' : open + ' of ' + rows.length + ' to check';
+        left.textContent = !open ? left.dataset.hidDone
+          : (open === rows.length ? open : open + ' of ' + rows.length) + ' ' + left.dataset.hidLeft;
       }
       all('[data-hid-actions] [data-when]', g).forEach(function (b) {
         b.hidden = b.dataset.when === 'open' ? open < 2 : !(open === 0 && rows.length > 1);

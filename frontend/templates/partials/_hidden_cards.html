@@ -16,7 +16,7 @@
       <span class="cgt-hid-head__text">
         <span class="cgt-hid-card__title">{{ g.title }}</span>
         {% if g.alone %}<span class="text-secondary small">No base game linked</span>
-        {% elif g.rows|length > 1 %}<span class="text-secondary small" data-hid-left>{{ g.rows|length }} to check</span>{% endif %}
+        {% elif g.rows|length > 1 %}<span class="text-secondary small" data-hid-left="to check" data-hid-done="All decided">{{ g.rows|length }} to check</span>{% endif %}
       </span>
     </div>
     <div class="cgt-hid-card__body">

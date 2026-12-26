@@ -221,6 +221,33 @@ def test_a_decided_row_keeps_its_description(client, user, db_session):
     assert "A story Campaign." in _decide(client, [entry.id], "undo").text
 
 
+def test_shown_by_you_lists_only_what_the_user_unhid(client, user, db_session):
+    base = _add(db_session, user, "Xotic", app_type="game", hidden=False)
+    for name in ("Pipe Works", "Temple Crypt"):
+        _add(db_session, user, f"Xotic DLC: {name} Expansion Pack", parent=base, hidden=False, by_hand=True)
+    _add(db_session, user, "DOOM Soundtrack")
+    _add(db_session, user, "Bigscreen Beta", app_type="game", by_hand=True)
+    r = client.get("/tools/hidden?tab=shown", headers={"HX-Request": "true"}).text
+    assert len(re.findall(r'id="hid-\d+"', r)) == 2 and "Pipe Works" in r and "Temple Crypt" in r
+    assert r.count(">Hide it<") == 2 and ">Hide all<" in r
+    assert ">Show it<" not in r and ">Show all<" not in r
+    # Undo all has to say what it's putting back, or it would hide them.
+    assert 'action: "undo", was: "shown"' in r
+    assert pages_hidden.hidden_counts(db_session, user)["shown"] == 2
+
+
+def test_hiding_a_shown_entry_can_be_undone(client, user, db_session):
+    entry = _add(db_session, user, "Fable III - Understone Quest Pack", hidden=False, by_hand=True)
+    hid = _decide(client, [entry.id], "keep").text
+    assert '"was": "shown"' in hid and ">Hidden<" in hid
+    db_session.expire_all()
+    assert (entry.is_hidden, entry.is_hidden_user_set) == (True, True)
+    back = _decide(client, [entry.id], "undo", was="shown").text
+    assert ">Hide it<" in back and ">Show it<" not in back
+    db_session.expire_all()
+    assert (entry.is_hidden, entry.is_hidden_user_set) == (False, True)
+
+
 def test_everything_leaves_unnamed_out_until_asked(client, user, db_session):
     _add(db_session, user, "App 298981", app_type="")
     _add(db_session, user, "DOOM Soundtrack")

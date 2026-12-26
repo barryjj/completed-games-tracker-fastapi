@@ -4296,8 +4296,8 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-hid-row__text > .tag-badge { margin-right: 0; }
 .cgt-hid-row__name { font-weight: 500; }
 /* What says whether it's something to play, and often only at the end, so
-   Worth checking shows all of it. Everything hidden is for looking things up:
-   one line. */
+   the other tabs show all of it. Everything hidden is for looking things up: one
+   line. */
 .cgt-hid-row__desc {
   flex: 0 0 100%;
   font-size: .85rem;
@@ -4306,13 +4306,13 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cgt-hid--worth .cgt-hid-row__desc { white-space: normal; }
+.cgt-hid--full .cgt-hid-row__desc { white-space: normal; }
 .cgt-hid-row__note {
   font-size: .8rem;
   color: var(--ctp-subtext);
 }
-/* Nearly all packs on this tab, so the reason says nothing there. */
-.cgt-hid--worth .cgt-hid-row__why { display: none; }
+/* Nearly all packs outside Everything hidden, so the reason says nothing. */
+.cgt-hid--full .cgt-hid-row__why { display: none; }
 /* What a decision leaves where Show it was. Same width, any extra spilling left
    into the gap, so the text beside it never rewraps. Nothing fades: on this page
    faded reads as hidden. */
@@ -4359,6 +4359,8 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-hid-btn-show { width: 5rem; white-space: nowrap; }
 .cgt-hid-btn-keep { width: 8.5rem; white-space: nowrap; }
 .cgt-hid-row > .cgt-hid-btn-show:last-child { margin-right: 9rem; }
+/* Hide it, on its own: leaves room for the word that will sit beside its Undo. */
+.cgt-hid-row__text + .cgt-hid-btn-keep { margin-left: 5.5rem; }
 
 .cgt-hid-check { display: none; margin: .45rem .25rem 0 0; flex: none; }
 .cgt-hid-selecting .cgt-hid-check { display: block; }

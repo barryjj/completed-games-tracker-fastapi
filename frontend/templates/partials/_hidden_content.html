@@ -3,6 +3,7 @@
   <p class="text-secondary mb-0"><em>
     {%- if q %}Nothing matches &ldquo;{{ q }}&rdquo;.
     {%- elif tab == "worth" %}Nothing to check. Anything auto-hide may have got wrong shows up here after a sync.
+    {%- elif tab == "shown" %}Nothing yet. Anything you show is listed here, in case you change your mind.
     {%- else %}Nothing hidden here.{% endif -%}
   </em></p>
 </div>

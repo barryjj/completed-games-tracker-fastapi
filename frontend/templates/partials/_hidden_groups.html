@@ -17,10 +17,10 @@
       <span class="cgt-hid-art">{% if g.art %}<img src="{{ g.art }}" alt="" loading="lazy" onerror="this.remove()">{% endif %}</span>
       <span class="cgt-hid-head__text">
         <span class="fw-semibold">{{ g.title }}</span>
-        {% if tab == "worth" and g.rows|length > 1 %}<span class="text-secondary small" data-hid-left>{{ g.rows|length }} to check</span>{% endif %}
+        {% if tab != "all" and g.rows|length > 1 %}{% with left, done = ("shown", "All hidden") if tab == "shown" else ("to check", "All decided") %}<span class="text-secondary small" data-hid-left="{{ left }}" data-hid-done="{{ done }}">{{ g.rows|length }} {{ left }}</span>{% endwith %}{% endif %}
       </span>
     </button>
-    {% if tab == "worth" %}{% include "partials/_hidden_group_buttons.html" %}{% endif %}
+    {% if tab != "all" %}{% include "partials/_hidden_group_buttons.html" %}{% endif %}
   </div>
   <div class="cgt-hid-kids" id="hid-kids-{{ g.key }}">
     {% for r in g.rows %}{% include "partials/_hidden_row.html" %}{% endfor %}

@@ -531,7 +531,9 @@ striped rows, since most groups have one row. The header folds the box. An entry
 with no base game is a one-line box with its own art. Header and row buttons
 share set widths, so they line up down the page. Worth checking leaves out the
 reason ("Packs and passes") because nearly every row has the same one;
-Everything hidden, which filters by it, shows it. A card is one group (one entry, if it has no
+Everything hidden, which filters by it, shows it. **Shown by you** lists what the
+user has unhidden, laid out like Worth checking but with one button, Hide it,
+where Keep hidden goes; Undo there puts it back to shown. A card is one group (one entry, if it has no
 base game), always the same size with the art at a fixed size too. Its header and
 footer stay put and a long group scrolls between them. The card stack is the shared one (`cgtPlaceCards`).
 
