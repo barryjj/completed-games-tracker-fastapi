@@ -8,6 +8,8 @@ Moved verbatim out of `pages.py` — no behaviour changes.
 import datetime
 import logging
 import os
+import secrets
+import time
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
@@ -235,8 +237,11 @@ def _mosaic_request(
     sort: str = Query("date_desc"),
     shape: str = Query("v", pattern="^[vh]$"),
     per_row: int = Query(0, ge=0, le=mosaic.MAX_PER_ROW),
+    gap: int = Query(0, ge=0, le=mosaic.MAX_GAP),
+    borders: bool = Query(False),
+    align: str = Query("left", pattern="^(left|center|right)$"),
     strip: bool = Query(False),
-    size: str = Query("regular", pattern="^(regular|large)$"),
+    size: str = Query("standard", pattern="^(standard|high)$"),
     fmt: str = Query("png", pattern="^(png|jpg)$"),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
@@ -273,7 +278,16 @@ def _mosaic_request(
         title=" · ".join(p for p in (when, platform, games) if p),
         # Only a year goes in the file name: the rest could hold any character.
         filename=f"Completed games {when}" if when.isdigit() else "Completed games",
-        options={"shape": shape, "per_row": per_row, "strip": strip, "size": size, "fmt": fmt},
+        options={
+            "shape": shape,
+            "per_row": per_row,
+            "gap": gap,
+            "borders": borders,
+            "align": align,
+            "strip": strip,
+            "size": size,
+            "fmt": fmt,
+        },
     )
 
 
@@ -282,7 +296,11 @@ def _mosaic_layout(m: _Mosaic, preview: bool = False) -> mosaic.Layout:
         raise HTTPException(404, "No completions match these filters.")
     o, n = m.options, len(m.covers)
     width = mosaic.preview_width(n, o["shape"], o["per_row"]) if preview else mosaic.SIZES[o["size"]]
-    return mosaic.layout(n, o["shape"], o["per_row"], width, o["strip"])
+    return mosaic.layout(n, o["shape"], o["per_row"], width, o["strip"], o["gap"], o["align"], o["borders"])
+
+
+def _mosaic_file(m: _Mosaic) -> bytes:
+    return mosaic.encode(mosaic.render(m.covers, _mosaic_layout(m), m.title), m.options["fmt"])
 
 
 @router.get("/completions/mosaic")
@@ -313,14 +331,46 @@ def mosaic_preview(m: _Mosaic = Depends(_mosaic_request)):
     return Response(mosaic.encode(im, "jpg"), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+# Images ready to be fetched: token -> (when it was asked for, what to draw).
+_mosaic_links: dict[str, tuple[float, _Mosaic]] = {}
+_MOSAIC_LINK_SECONDS = 15 * 60
+
+
+@router.post("/completions/mosaic/link")
+def mosaic_link(m: _Mosaic = Depends(_mosaic_request)):
+    """A short-lived address for the finished image. A browser downloads it. In
+    the desktop app the shell fetches it, after asking where to save it, and the
+    shell has no session: the unguessable token stands in for one."""
+    if not m.covers:
+        raise HTTPException(404, "No completions match these filters.")
+    now = time.monotonic()
+    for old in [t for t, (made, _) in list(_mosaic_links.items()) if now - made > _MOSAIC_LINK_SECONDS]:
+        _mosaic_links.pop(old, None)
+    token = secrets.token_urlsafe(24)
+    _mosaic_links[token] = (now, m)
+    return JSONResponse({"url": f"/completions/mosaic/file/{token}", "name": f"{m.filename}.{m.options['fmt']}"})
+
+
+@router.get("/completions/mosaic/file/{token}")
+def mosaic_file(token: str):
+    made, m = _mosaic_links.get(token, (0.0, None))
+    if m is None or time.monotonic() - made > _MOSAIC_LINK_SECONDS:
+        raise HTTPException(404, "That image has expired.")
+    fmt = m.options["fmt"]
+    return Response(
+        _mosaic_file(m),
+        media_type="image/jpeg" if fmt == "jpg" else "image/png",
+        headers={"Content-Disposition": f'attachment; filename="{m.filename}.{fmt}"', "Cache-Control": "no-store"},
+    )
+
+
 @router.post("/completions/mosaic")
 def mosaic_save(m: _Mosaic = Depends(_mosaic_request)):
-    """Save to the Downloads folder. The server and the person using it are on
-    the same machine, and the desktop shell has no download handling."""
-    im = mosaic.render(m.covers, _mosaic_layout(m), m.title)
+    """Save straight to Downloads: for a desktop app built before it had a save
+    window. The server and the person using it are on the same machine."""
     fmt = m.options["fmt"]
     try:
-        name = mosaic.save(mosaic.encode(im, fmt), DOWNLOADS_DIR, m.filename, fmt)
+        name = mosaic.save(_mosaic_file(m), DOWNLOADS_DIR, m.filename, fmt)
     except OSError as e:
         logger.warning("mosaic: could not save: %s", e)
         raise HTTPException(500, "Couldn’t write to your Downloads folder.") from e

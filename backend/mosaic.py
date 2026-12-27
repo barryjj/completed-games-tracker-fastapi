@@ -4,8 +4,8 @@ Pure layout and drawing: no database, no routes. ``layout`` turns a number of
 covers and the chosen options into sizes, ``render`` draws them. The preview
 is the same drawing at a smaller size, so it is what gets saved.
 
-Covers sit edge to edge. A short last row is centred. A cover that's missing
-or won't open is drawn as a plain tile with the game's title.
+Gap and borders mirror the grid's own controls. A cover that's missing or won't
+open is drawn as a plain tile with the game's title.
 """
 
 from __future__ import annotations
@@ -25,15 +25,19 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 from . import artcache
 
 SHAPES = {"v": (600, 900), "h": (920, 430)}  # full-size art, also the largest a tile gets
-SIZES = {"regular": 2400, "large": 4800}  # image width
+CARD_W = {"v": 170, "h": 280}  # the grid's default card, which gap and corners are measured against
+SIZES = {"standard": 2400, "high": 4800}  # image width
 FORMATS = {"png": "PNG", "jpg": "JPEG"}
 MAX_PER_ROW = 40
+MAX_GAP = 32
 _PREVIEW_WIDTH = 1200
 _PREVIEW_TILE = 200
 _MAX_PIXELS = 60_000_000
 _MAX_HEIGHT = 16_000
 _BACKGROUND = "#11111b"
 _TILE = "#313244"
+_EDGE = "#45475a"
+_CORNER = 6
 _TEXT = "#cdd6f4"
 _FONTS = ("HelveticaNeue.ttc", "segoeui.ttf", "DejaVuSans.ttf")
 
@@ -53,18 +57,29 @@ class Layout:
     tile_w: int
     tile_h: int
     strip_h: int
+    gap: int = 0
+    align: str = "left"
+    borders: bool = False
 
     @property
     def width(self) -> int:
-        return self.tile_w * self.per_row
+        return self.tile_w * self.per_row + self.gap * (self.per_row + 1)
 
     @property
     def height(self) -> int:
-        return self.tile_h * self.rows + self.strip_h
+        return self.tile_h * self.rows + self.gap * (self.rows + 1) + self.strip_h
 
     @property
     def last_row(self) -> int:
         return self.count - (self.rows - 1) * self.per_row
+
+    def position(self, i: int) -> tuple[int, int]:
+        """Top left corner of a cover. Only a short last row has anywhere to move."""
+        row, col = divmod(i, self.per_row)
+        x, y = self.tile_w + self.gap, self.tile_h + self.gap
+        free = (self.per_row - self.last_row) * x if row == self.rows - 1 else 0
+        inset = {"left": 0, "center": free // 2, "right": free}[self.align]
+        return self.gap + inset + col * x, self.strip_h + self.gap + row * y
 
 
 def even_rows(count: int, shape: str) -> list[int]:
@@ -88,18 +103,23 @@ def suggested_per_row(count: int, shape: str) -> int:
     return min(range(1, min(MAX_PER_ROW, max(count, 1)) + 1), key=cost)
 
 
-def layout(count: int, shape: str, per_row: int, width: int, title: bool) -> Layout:
+def layout(
+    count: int, shape: str, per_row: int, width: int, title: bool, gap: int = 0, align: str = "left", borders: bool = False
+) -> Layout:
+    """``gap`` is in the grid's pixels, and scales with the covers."""
     if count < 1:
         raise ValueError("no covers")
     per_row = max(1, min(per_row or suggested_per_row(count, shape), MAX_PER_ROW, count))
     rows = math.ceil(count / per_row)
     full_w, full_h = SHAPES[shape]
     ratio = full_h / full_w
-    tile_w = min(width / per_row, full_w, _MAX_HEIGHT / (rows * ratio), math.sqrt(_MAX_PIXELS / (per_row * rows * ratio)))
-    w = max(1, int(tile_w))
+    between = gap / CARD_W[shape]
+    # The image's width and height, counted in covers' widths.
+    across, down = per_row + (per_row + 1) * between, rows * ratio + (rows + 1) * between
+    w = max(1, int(min(width / across, full_w, _MAX_HEIGHT / down, math.sqrt(_MAX_PIXELS / (across * down)))))
     h = max(1, round(w * ratio))
     strip = max(24, round(min(w * per_row, h * rows * 2) * 0.05)) if title else 0
-    return Layout(shape, count, per_row, rows, w, h, strip)
+    return Layout(shape, count, per_row, rows, w, h, strip, int(w * between), align, borders)
 
 
 def preview_width(count: int, shape: str, per_row: int) -> int:
@@ -164,6 +184,19 @@ def _placeholder(title: str, size: tuple[int, int]) -> Image.Image:
     return im
 
 
+def _frame(plan: Layout) -> tuple[Image.Image, Image.Image]:
+    """Masks for the grid's rounded corners and thin edge, drawn large and
+    scaled down so the curve is smooth."""
+    big = (plan.tile_w * 4, plan.tile_h * 4)
+    scale = plan.tile_w / CARD_W[plan.shape]
+    box, radius = (0, 0, big[0] - 1, big[1] - 1), round(_CORNER * scale * 4)
+    inside, edge = Image.new("L", big), Image.new("L", big)
+    ImageDraw.Draw(inside).rounded_rectangle(box, radius, fill=255)
+    ImageDraw.Draw(edge).rounded_rectangle(box, radius, outline=255, width=max(4, round(scale * 4)))
+    size = (plan.tile_w, plan.tile_h)
+    return inside.resize(size, Image.Resampling.LANCZOS), edge.resize(size, Image.Resampling.LANCZOS)
+
+
 def render(covers: Sequence[Cover], plan: Layout, title: str = "", preview: bool = False) -> Image.Image:
     size = (plan.tile_w, plan.tile_h)
     canvas = Image.new("RGB", (plan.width, plan.height), _BACKGROUND)
@@ -176,10 +209,16 @@ def render(covers: Sequence[Cover], plan: Layout, title: str = "", preview: bool
             font = _font(size_px)
         draw.text((plan.width / 2, plan.strip_h / 2), title, fill=_TEXT, font=font, anchor="mm")
 
+    frame = _frame(plan) if plan.borders else None
+
     def place(i: int, im: Image.Image | None) -> None:
-        row, col = divmod(i, plan.per_row)
-        inset = (plan.per_row - plan.last_row) * plan.tile_w // 2 if row == plan.rows - 1 else 0
-        canvas.paste(im or _placeholder(covers[i].title, size), (inset + col * plan.tile_w, plan.strip_h + row * plan.tile_h))
+        x, y = plan.position(i)
+        im = im or _placeholder(covers[i].title, size)
+        if frame:
+            canvas.paste(im, (x, y), frame[0])
+            canvas.paste(_EDGE, (x, y, x + size[0], y + size[1]), frame[1])
+        else:
+            canvas.paste(im, (x, y))
 
     with artcache.new_client() as client, ThreadPoolExecutor(4) as pool:
 

@@ -12,7 +12,8 @@ use std::process::{Child, Command};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 const BACKEND_URL: &str = "http://127.0.0.1:8000";
 const BACKEND_ADDR: &str = "127.0.0.1:8000";
@@ -326,13 +327,98 @@ fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The body of a finished HTTP response, or why there isn't one.
+fn response_body(raw: Vec<u8>) -> Result<Vec<u8>, String> {
+    let end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("The app's server sent no answer.")?;
+    let head = String::from_utf8_lossy(&raw[..end]).to_lowercase();
+    if head.split_whitespace().nth(1) != Some("200") {
+        return Err("The app's server couldn't make the file.".into());
+    }
+    let body = raw[end + 4..].to_vec();
+    let expected = head
+        .lines()
+        .find_map(|l| l.strip_prefix("content-length:"))
+        .and_then(|n| n.trim().parse::<usize>().ok());
+    if expected != Some(body.len()) {
+        return Err("The file arrived incomplete.".into());
+    }
+    Ok(body)
+}
+
+/// GET a file from our own backend, over a raw socket like backend_healthy.
+fn fetch_from_backend(path: &str) -> Result<Vec<u8>, String> {
+    // Only ever a path on our own server, with nothing that could end the line.
+    if !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("That isn't a file from this app.".into());
+    }
+    let unreachable = |e: std::io::Error| format!("Couldn't reach the app's server: {e}");
+    let mut stream = TcpStream::connect(BACKEND_ADDR).map_err(unreachable)?;
+    // A long list at high resolution takes a while to draw.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(180)));
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {BACKEND_ADDR}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).map_err(unreachable)?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).map_err(unreachable)?;
+    response_body(raw)
+}
+
+/// Ask where to save a file the backend makes, then put it there. Returns the
+/// name it was saved under, or None if the save window was cancelled.
+///
+/// The page never sees or supplies the folder: the path comes straight from the
+/// system's own save window. That window also asks before replacing a file.
+#[tauri::command]
+async fn save_file(
+    window: WebviewWindow,
+    path: String,
+    name: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let extension = name.rsplit_once('.').map(|(_, e)| e.to_string());
+        let mut dialog = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(&name);
+        if let Ok(downloads) = window.path().download_dir() {
+            dialog = dialog.set_directory(downloads);
+        }
+        if let Some(e) = &extension {
+            dialog = dialog.add_filter(e.to_uppercase(), &[e]);
+        }
+        let Some(chosen) = dialog.blocking_save_file() else {
+            return Ok(None);
+        };
+        let mut target = chosen.into_path().map_err(|e| e.to_string())?;
+        // Not every system's window adds the extension back if it was deleted,
+        // and then it hasn't asked about replacing the file we'd really write.
+        if let (None, Some(e)) = (target.extension(), &extension) {
+            target.set_extension(e);
+            if target.exists() {
+                return Err(format!("{} already exists.", target.display()));
+            }
+        }
+        std::fs::write(&target, fetch_from_backend(&path)?)
+            .map_err(|e| format!("Couldn't save there: {e}"))?;
+        Ok(target.file_name().map(|n| n.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(BackendChild(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             capture_steam_login,
             capture_psn_login,
-            open_external
+            open_external,
+            save_file
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -394,4 +480,37 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(status: &str, length: usize, body: &[u8]) -> Vec<u8> {
+        let mut raw = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n").into_bytes();
+        raw.extend_from_slice(body);
+        raw
+    }
+
+    #[test]
+    fn body_is_returned_only_when_whole_and_ok() {
+        let png = b"\x89PNG\r\n\r\nrest";
+        assert_eq!(
+            response_body(answer("200 OK", png.len(), png)).unwrap(),
+            png
+        );
+        assert!(response_body(answer("200 OK", png.len() + 1, png)).is_err());
+        assert!(response_body(answer("404 Not Found", png.len(), png)).is_err());
+        assert!(response_body(Vec::new()).is_err());
+    }
+
+    #[test]
+    fn only_paths_on_our_server_are_fetched() {
+        for bad in ["http://example.com/", "", "/a b", "/a\r\nHost: x"] {
+            assert_eq!(
+                fetch_from_backend(bad).unwrap_err(),
+                "That isn't a file from this app."
+            );
+        }
+    }
 }

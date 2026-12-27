@@ -1,8 +1,9 @@
 {# Save as image (#137): the completions on screen, stitched into one picture.
-   The server draws the preview with the same code as the saved file, and
-   saves into Downloads itself (the desktop shell has no download handling).
-   Filters and sort are read off the page's own form each time. Opens on the
-   covers the grid is showing; the list view has none, so it leaves this out. #}
+   The server draws the preview with the same code as the saved file. Filters
+   and sort are read off the page's own form each time. Opens looking like the
+   grid (covers, size, gap, borders) and never changes it; the list view has no
+   covers, so it leaves this out. Saving: the desktop app asks where, through
+   its save_file command; a browser downloads. #}
 {% set shape = "h" if view_mode == "grid_h" else "v" %}
 {% macro segment(name, label, options, current) %}
 <div class="btn-group btn-group-sm" role="group" aria-label="{{ label }}">
@@ -26,32 +27,41 @@
       <div class="modal-body cgt-mosaic__options">
         <span class="text-secondary">Covers</span>
         <div>{{ segment("shape", "Cover shape", [("v", "Vertical"), ("h", "Horizontal")], shape) }}</div>
-        <span class="text-secondary">Per row</span>
+        <label class="text-secondary" for="mosaic-cover-size">Size</label>
         <div class="d-flex align-items-center gap-2 flex-wrap">
-          <div class="btn-group btn-group-sm" role="group" aria-label="Covers per row">
-            <button type="button" class="btn btn-surface" data-mosaic-step="-1" aria-label="Fewer per row">−</button>
-            <span class="btn btn-surface cgt-mosaic__count" id="mosaic-per-row" aria-live="polite"></span>
-            <button type="button" class="btn btn-surface" data-mosaic-step="1" aria-label="More per row">+</button>
-          </div>
-          <span class="d-flex align-items-center gap-2" id="mosaic-even" hidden>
-            <small class="text-secondary">Even rows:</small>
+          <input type="range" class="cgt-range" id="mosaic-cover-size" min="1" max="40" value="1">
+          <span class="cgt-mosaic__count" id="mosaic-per-row"></span>
+          <span id="mosaic-even" hidden>
+            <small class="text-secondary me-1">Even rows:</small>
             <span class="btn-group btn-group-sm" role="group" aria-label="Even rows"></span>
           </span>
         </div>
+        <label class="text-secondary" for="mosaic-gap">Gap</label>
+        <div class="d-flex align-items-center gap-3 flex-wrap">
+          <input type="range" class="cgt-range" id="mosaic-gap" min="0" max="32" step="2" value="0">
+          <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="mosaic-borderless">
+            <label class="form-check-label" for="mosaic-borderless">Borderless</label>
+          </div>
+        </div>
+        <span class="text-secondary" data-mosaic-short-row hidden>Last row</span>
+        <div data-mosaic-short-row hidden>{{ segment("align", "Last row", [("left", "Left"), ("center", "Center"), ("right", "Right")], "left") }}</div>
         <span class="text-secondary">Title</span>
         <div class="form-check mb-0">
           <input class="form-check-input" type="checkbox" id="mosaic-strip">
           <label class="form-check-label" for="mosaic-strip">“<span id="mosaic-title"></span>” along the top</label>
         </div>
-        <span class="text-secondary">Size</span>
+        <span class="text-secondary">Resolution</span>
         <div class="d-flex align-items-center gap-2 flex-wrap">
-          {{ segment("size", "Image size", [("regular", "Regular"), ("large", "Large")], "regular") }}
-          {{ segment("fmt", "File type", [("png", "PNG"), ("jpg", "JPG")], "png") }}
+          {{ segment("size", "Resolution", [("standard", "Standard"), ("high", "High")], "standard") }}
+          <small class="text-secondary" id="mosaic-pixels"></small>
         </div>
+        <span class="text-secondary">File type</span>
+        <div>{{ segment("fmt", "File type", [("png", "PNG"), ("jpg", "JPG")], "png") }}</div>
       </div>
       <div class="modal-footer">
         <small class="text-secondary me-auto" id="mosaic-facts" role="status"></small>
-        <button type="button" class="btn btn-primary btn-sm" id="mosaic-save" disabled>Save</button>
+        <button type="button" class="btn btn-primary btn-sm" id="mosaic-save" disabled>Save…</button>
       </div>
     </div>
   </div>
@@ -65,15 +75,45 @@
   var save = document.getElementById('mosaic-save');
   var strip = document.getElementById('mosaic-strip');
   var even = document.getElementById('mosaic-even');
+  var sizeEl = document.getElementById('mosaic-cover-size');
+  var perRow = document.getElementById('mosaic-per-row');
+  var gapEl = document.getElementById('mosaic-gap');
+  var borderless = document.getElementById('mosaic-borderless');
   // per_row 0 lets the server suggest one.
-  var state = { shape: {{ shape | tojson }}, size: 'regular', fmt: 'png', per_row: 0 };
-  var info = null, latest = 0;
+  var state = { shape: {{ shape | tojson }}, align: 'left', size: 'standard', fmt: 'png', per_row: 0 };
+  var info = null, latest = 0, waiting = 0;
 
   function query() {
     var p = new URLSearchParams(new FormData(document.getElementById('comp-filters-form')));
     Object.keys(state).forEach(function (k) { p.set(k, state[k]); });
+    p.set('gap', gapEl.value);
+    p.set('borders', borderless.checked ? '0' : '1');
     p.set('strip', strip.checked ? '1' : '0');
     return p.toString();
+  }
+
+  function press(key) {
+    modal.querySelectorAll('[data-mosaic="' + key + '"]').forEach(function (b) {
+      var on = b.dataset.value === String(state[key]);
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function matchGrid() {
+    var grid = document.querySelector('.cgt-library-grid');
+    var card = grid && grid.querySelector('.cgt-library-card');
+    state.shape = {{ shape | tojson }};
+    press('shape');
+    borderless.checked = document.documentElement.classList.contains('cgt-grid-borderless');
+    state.per_row = 0;
+    if (!card) return;
+    var style = getComputedStyle(grid);
+    // The gap counts in pixels on a default-size card (mosaic.CARD_W).
+    var usual = state.shape === 'h' ? 280 : 170;
+    gapEl.value = Math.round((parseFloat(style.columnGap) || 0) * usual / card.offsetWidth);
+    // A long list would come out as a ribbon: let the server pick then.
+    if (grid.offsetHeight < grid.offsetWidth * 5) state.per_row = Math.min(40, style.gridTemplateColumns.split(' ').length);
   }
 
   function showNote(text) {
@@ -84,15 +124,18 @@
 
   function describe() {
     var ratio = info.width / info.height;
+    var full = info.last_row === info.per_row;
     var parts = [info.per_row + ' × ' + info.rows, ratio > 1.15 ? 'wide' : ratio < 0.87 ? 'tall' : 'about square'];
-    parts.push(info.last_row === info.per_row ? 'every row full' : info.last_row + ' centred in the last row');
-    parts.push(info.width + ' × ' + info.height + ' pixels');
+    parts.push(full ? 'every row full' : info.last_row + ' in the last row');
     if (info.repeats) parts.push('replays shown once');
     facts.textContent = parts.join(' · ');
-    document.getElementById('mosaic-per-row').textContent = info.per_row;
+    // Right is bigger, as on the page, so the slider runs opposite to the count.
+    sizeEl.max = info.max_per_row;
+    sizeEl.value = info.max_per_row + 1 - info.per_row;
+    showPerRow(info.per_row);
+    document.getElementById('mosaic-pixels').textContent = info.width + ' × ' + info.height + ' pixels';
     document.getElementById('mosaic-title').textContent = info.title;
-    modal.querySelector('[data-mosaic-step="-1"]').disabled = info.per_row <= 1;
-    modal.querySelector('[data-mosaic-step="1"]').disabled = info.per_row >= info.max_per_row;
+    modal.querySelectorAll('[data-mosaic-short-row]').forEach(function (el) { el.hidden = full; });
     even.hidden = !info.even.length;
     even.lastElementChild.replaceChildren.apply(even.lastElementChild, info.even.map(function (n) {
       var b = document.createElement('button');
@@ -105,9 +148,15 @@
     }));
   }
 
+  function showPerRow(n) {
+    perRow.textContent = n + ' per row';
+    sizeEl.setAttribute('aria-valuetext', n + ' per row');
+  }
+
   // The old picture stays up until the new one has loaded; an answer that
   // arrives after a later click is dropped.
   function refresh() {
+    clearTimeout(waiting);
     var turn = ++latest, qs = query();
     save.disabled = true;
     fetch('/completions/mosaic?' + qs).then(function (r) {
@@ -138,8 +187,16 @@
     });
   }
 
+  // A slider being dragged: draw once it settles for a moment.
+  function refreshSoon() {
+    ++latest;
+    save.disabled = true;
+    clearTimeout(waiting);
+    waiting = setTimeout(refresh, 120);
+  }
+
   modal.addEventListener('show.bs.modal', function () {
-    state.per_row = 0;
+    matchGrid();
     info = null;
     facts.textContent = '';
     showNote('Drawing the preview…');
@@ -147,39 +204,61 @@
   });
 
   modal.addEventListener('click', function (e) {
-    var step = e.target.closest('[data-mosaic-step]');
     var pick = e.target.closest('[data-mosaic]');
-    if (step && info) {
-      state.per_row = Math.max(1, Math.min(info.max_per_row, (state.per_row || info.per_row) + Number(step.dataset.mosaicStep)));
-    } else if (pick) {
-      var key = pick.dataset.mosaic;
-      state[key] = key === 'per_row' ? Number(pick.dataset.value) : pick.dataset.value;
-      if (key === 'shape') state.per_row = 0;  // a good row of tall covers is a poor one of wide
-      if (key !== 'per_row') {
-        pick.parentElement.querySelectorAll('[data-mosaic]').forEach(function (b) {
-          b.classList.toggle('active', b === pick);
-          b.setAttribute('aria-pressed', b === pick ? 'true' : 'false');
-        });
-      }
-    } else {
-      return;
-    }
+    if (!pick) return;
+    var key = pick.dataset.mosaic;
+    state[key] = key === 'per_row' ? Number(pick.dataset.value) : pick.dataset.value;
+    if (key === 'shape') state.per_row = 0;  // a good row of tall covers is a poor one of wide
+    if (key !== 'per_row') press(key);
     refresh();
   });
   strip.addEventListener('change', refresh);
+  borderless.addEventListener('change', refresh);
+  gapEl.addEventListener('input', refreshSoon);
+  sizeEl.addEventListener('input', function () {
+    state.per_row = Number(sizeEl.max) + 1 - Number(sizeEl.value);
+    showPerRow(state.per_row);
+    refreshSoon();
+  });
+
+  function post(url) {
+    return fetch(url, { method: 'POST' }).then(function (r) {
+      return r.json().then(function (body) {
+        if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : '');
+        return body;
+      });
+    });
+  }
+
+  // Resolves to what to tell the user; nothing if they cancelled, or if the
+  // browser's own download says it.
+  function saveAs(qs) {
+    return post('/completions/mosaic/link?' + qs).then(function (link) {
+      var tauri = window.__TAURI__;
+      if (!tauri || !tauri.core) {
+        var a = document.createElement('a');
+        a.href = link.url;
+        a.download = link.name;
+        a.click();
+        return '';
+      }
+      return tauri.core.invoke('save_file', { path: link.url, name: link.name }).then(function (name) {
+        return name ? 'Saved: ' + name : '';
+      }, function (err) {
+        // A desktop app built before it had a save window.
+        if (!/save_file/.test(String(err))) throw new Error(String(err));
+        return post('/completions/mosaic?' + qs).then(function (body) { return 'Saved to Downloads: ' + body.name; });
+      });
+    });
+  }
 
   save.addEventListener('click', function () {
     save.disabled = true;
     save.textContent = 'Saving…';
-    fetch('/completions/mosaic?' + query(), { method: 'POST' }).then(function (r) {
-      return r.json().then(function (body) {
-        if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : '');
-        cgtToast('Saved to Downloads: ' + body.name);
-      });
-    }).catch(function (err) {
+    saveAs(query()).then(function (said) { if (said) cgtToast(said); }).catch(function (err) {
       cgtToast(err instanceof SyntaxError || !err.message ? 'The image didn’t save.' : err.message, 'error');
     }).finally(function () {
-      save.textContent = 'Save';
+      save.textContent = 'Save…';
       save.disabled = !info;
     });
   });

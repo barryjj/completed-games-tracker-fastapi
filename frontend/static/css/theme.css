@@ -4217,7 +4217,7 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   gap: 0.75rem 1rem;
   align-items: center;
 }
-.cgt-mosaic__count { min-width: 2.75rem; pointer-events: none; }
+.cgt-mosaic__count { min-width: 5.5rem; font-variant-numeric: tabular-nums; }
 
 /* View toggle groups (#234): list/grid buttons plus Bulk mode's icon
    (partials/_select_toggle.html) as the last segment. Segments hide on their
