@@ -430,8 +430,9 @@ refreshed with `hx-select-oob`. Completions only so far.
 ### Save as image (#137)
 In the grid views only, a grey button beside the sort opens
 `partials/_mosaic_modal.html`: a preview, then a label | control grid
-(`.cgt-mosaic__options`). It opens looking like the grid (cover shape, Size, Gap,
-Borderless) and never changes it, and uses the page's filters and sort. The
+(`.cgt-mosaic__options`). The page's own icons-Size-Gap-Borderless strip comes
+first, starting where the page's is set; keep the two alike. It never changes the
+page, and uses its filters and sort. The
 preview is drawn by the server with the same code as the saved file, so never
 mock it in CSS.
 

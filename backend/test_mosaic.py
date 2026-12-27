@@ -53,7 +53,7 @@ def test_suggested_rows():
 @pytest.mark.parametrize("count", [1, 2, 47, 49, 743, 5000])
 @pytest.mark.parametrize("shape", ["v", "h"])
 @pytest.mark.parametrize("per_row", [0, 1, 7, 40])
-@pytest.mark.parametrize("gap", [0, 32])
+@pytest.mark.parametrize("gap", [0, 32, mosaic.MAX_GAP])
 def test_layout_holds_every_cover_and_stays_a_sane_size(count, shape, per_row, gap):
     plan = mosaic.layout(count, shape, per_row, mosaic.SIZES["high"], True, gap)
     assert (plan.rows - 1) * plan.per_row + plan.last_row == count

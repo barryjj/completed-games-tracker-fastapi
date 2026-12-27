@@ -25,27 +25,34 @@
         <span class="text-secondary" id="mosaic-note"></span>
       </div>
       <div class="modal-body cgt-mosaic__options">
-        <span class="text-secondary">Covers</span>
-        <div>{{ segment("shape", "Cover shape", [("v", "Vertical"), ("h", "Horizontal")], shape) }}</div>
-        <label class="text-secondary" for="mosaic-cover-size">Size</label>
-        <div class="d-flex align-items-center gap-2 flex-wrap">
-          <input type="range" class="cgt-range" id="mosaic-cover-size" min="1" max="40" value="1">
-          <span class="cgt-mosaic__count" id="mosaic-per-row"></span>
-          <span id="mosaic-even" hidden>
-            <small class="text-secondary me-1">Even rows:</small>
-            <span class="btn-group btn-group-sm" role="group" aria-label="Even rows"></span>
-          </span>
-        </div>
-        <label class="text-secondary" for="mosaic-gap">Gap</label>
-        <div class="d-flex align-items-center gap-3 flex-wrap">
-          <input type="range" class="cgt-range" id="mosaic-gap" min="0" max="32" step="2" value="0">
+        {# The page's own strip (completions.html), minus the list button. #}
+        <div class="cgt-mosaic__strip d-flex align-items-center gap-2 flex-wrap">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Cover shape">
+            {% for value, icon, name in [("v", "▦", "Vertical covers"), ("h", "▭", "Horizontal covers")] %}
+            <button type="button" class="btn btn-surface {% if value == shape %}active{% endif %}" data-mosaic="shape" data-value="{{ value }}"
+                    aria-pressed="{{ 'true' if value == shape else 'false' }}" title="{{ name }}" aria-label="{{ name }}">{{ icon }}</button>
+            {% endfor %}
+          </div>
+          <label class="text-secondary mb-0" for="mosaic-cover-size"><small>Size</small></label>
+          <input type="range" class="cgt-range" id="mosaic-cover-size" min="100" max="320" step="10" value="170" title="Card size">
+          <label class="text-secondary mb-0" for="mosaic-gap"><small>Gap</small></label>
+          <input type="range" class="cgt-range" id="mosaic-gap" min="0" max="32" step="2" value="16" title="Card spacing">
           <div class="form-check mb-0">
             <input class="form-check-input" type="checkbox" id="mosaic-borderless">
-            <label class="form-check-label" for="mosaic-borderless">Borderless</label>
+            <label class="form-check-label text-secondary" for="mosaic-borderless"><small>Borderless</small></label>
           </div>
         </div>
         <span class="text-secondary" data-mosaic-short-row hidden>Last row</span>
-        <div data-mosaic-short-row hidden>{{ segment("align", "Last row", [("left", "Left"), ("center", "Center"), ("right", "Right")], "left") }}</div>
+        <div data-mosaic-short-row hidden>
+          <div class="d-flex align-items-center gap-2 flex-wrap">
+            {{ segment("align", "Last row", [("left", "Left"), ("center", "Center"), ("right", "Right")], "left") }}
+            <span id="mosaic-even" hidden>
+              <small class="text-secondary mx-1">or full with</small>
+              <span class="btn-group btn-group-sm" role="group" aria-label="Covers per row that fill the last row"></span>
+              <small class="text-secondary ms-1">per row</small>
+            </span>
+          </div>
+        </div>
         <span class="text-secondary">Title</span>
         <div class="form-check mb-0">
           <input class="form-check-input" type="checkbox" id="mosaic-strip">
@@ -76,17 +83,22 @@
   var strip = document.getElementById('mosaic-strip');
   var even = document.getElementById('mosaic-even');
   var sizeEl = document.getElementById('mosaic-cover-size');
-  var perRow = document.getElementById('mosaic-per-row');
   var gapEl = document.getElementById('mosaic-gap');
   var borderless = document.getElementById('mosaic-borderless');
   // per_row 0 lets the server suggest one.
   var state = { shape: {{ shape | tojson }}, align: 'left', size: 'standard', fmt: 'png', per_row: 0 };
   var info = null, latest = 0, waiting = 0;
+  // The page's sliders: the covers' usual and largest width, and the width of
+  // the grid they fill, which is what turns a size into a number per row.
+  var CARD = { v: { usual: 170, max: 320 }, h: { usual: 280, max: 480 } };
+  var room = 0;
 
   function query() {
     var p = new URLSearchParams(new FormData(document.getElementById('comp-filters-form')));
     Object.keys(state).forEach(function (k) { p.set(k, state[k]); });
-    p.set('gap', gapEl.value);
+    // The server counts the gap against a usual-size cover (mosaic.CARD_W).
+    var width = state.per_row ? room / state.per_row : CARD[state.shape].usual;
+    p.set('gap', Math.min(96, Math.round(gapEl.value * CARD[state.shape].usual / width)));
     p.set('borders', borderless.checked ? '0' : '1');
     p.set('strip', strip.checked ? '1' : '0');
     return p.toString();
@@ -100,20 +112,31 @@
     });
   }
 
+  // As the grid's auto-fill counts its columns.
+  function columns(size) {
+    var gap = Number(gapEl.value);
+    return Math.max(1, Math.min(40, Math.floor((room + gap) / (Number(size) + gap))));
+  }
+
+  // The size that view has on the page, whichever of the two is showing.
+  function takeSize() {
+    var card = CARD[state.shape], own = document.getElementById('comp-grid-size');
+    var saved = parseInt(localStorage.getItem('cgt-completions-grid-size-' + state.shape), 10);
+    room = document.getElementById('completions-tbody').clientWidth;
+    sizeEl.max = card.max;
+    sizeEl.value = state.shape === {{ shape | tojson }} && own ? own.value : saved || card.usual;
+    var n = columns(sizeEl.value);
+    var covers = document.querySelectorAll('#completions-tbody .cgt-library-card').length;
+    var tall = Math.ceil(covers / n) / n * (state.shape === 'v' ? 1.5 : 0.47);
+    state.per_row = tall < 5 ? n : 0;  // a long list would be a ribbon: the server picks
+  }
+
   function matchGrid() {
-    var grid = document.querySelector('.cgt-library-grid');
-    var card = grid && grid.querySelector('.cgt-library-card');
     state.shape = {{ shape | tojson }};
     press('shape');
     borderless.checked = document.documentElement.classList.contains('cgt-grid-borderless');
-    state.per_row = 0;
-    if (!card) return;
-    var style = getComputedStyle(grid);
-    // The gap counts in pixels on a default-size card (mosaic.CARD_W).
-    var usual = state.shape === 'h' ? 280 : 170;
-    gapEl.value = Math.round((parseFloat(style.columnGap) || 0) * usual / card.offsetWidth);
-    // A long list would come out as a ribbon: let the server pick then.
-    if (grid.offsetHeight < grid.offsetWidth * 5) state.per_row = Math.min(40, style.gridTemplateColumns.split(' ').length);
+    gapEl.value = document.getElementById('comp-grid-gap').value;
+    takeSize();
   }
 
   function showNote(text) {
@@ -125,19 +148,23 @@
   function describe() {
     var ratio = info.width / info.height;
     var full = info.last_row === info.per_row;
-    var parts = [info.per_row + ' × ' + info.rows, ratio > 1.15 ? 'wide' : ratio < 0.87 ? 'tall' : 'about square'];
+    var parts = [info.per_row + ' per row', info.rows + (info.rows === 1 ? ' row' : ' rows'), ratio > 1.15 ? 'wide' : ratio < 0.87 ? 'tall' : 'about square'];
     parts.push(full ? 'every row full' : info.last_row + ' in the last row');
     if (info.repeats) parts.push('replays shown once');
     facts.textContent = parts.join(' · ');
-    // Right is bigger, as on the page, so the slider runs opposite to the count.
-    sizeEl.max = info.max_per_row;
-    sizeEl.value = info.max_per_row + 1 - info.per_row;
-    showPerRow(info.per_row);
+    // More per row than the page has room for: carry on as if it were wider.
+    if (info.per_row > columns(sizeEl.min)) room = info.per_row * CARD[state.shape].usual;
+    // Move the thumb only when something else set the count, never mid-drag.
+    if (Math.min(columns(sizeEl.value), info.max_per_row) !== info.per_row) {
+      sizeEl.value = Math.floor(((room + Number(gapEl.value)) / info.per_row - gapEl.value) / 10) * 10;
+    }
+    sizeEl.setAttribute('aria-valuetext', info.per_row + ' per row');
     document.getElementById('mosaic-pixels').textContent = info.width + ' × ' + info.height + ' pixels';
     document.getElementById('mosaic-title').textContent = info.title;
     modal.querySelectorAll('[data-mosaic-short-row]').forEach(function (el) { el.hidden = full; });
     even.hidden = !info.even.length;
-    even.lastElementChild.replaceChildren.apply(even.lastElementChild, info.even.map(function (n) {
+    var choices = even.querySelector('.btn-group');
+    choices.replaceChildren.apply(choices, info.even.map(function (n) {
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn btn-surface' + (n === info.per_row ? ' active' : '');
@@ -146,11 +173,6 @@
       b.textContent = n;
       return b;
     }));
-  }
-
-  function showPerRow(n) {
-    perRow.textContent = n + ' per row';
-    sizeEl.setAttribute('aria-valuetext', n + ' per row');
   }
 
   // The old picture stays up until the new one has loaded; an answer that
@@ -208,7 +230,7 @@
     if (!pick) return;
     var key = pick.dataset.mosaic;
     state[key] = key === 'per_row' ? Number(pick.dataset.value) : pick.dataset.value;
-    if (key === 'shape') state.per_row = 0;  // a good row of tall covers is a poor one of wide
+    if (key === 'shape') takeSize();
     if (key !== 'per_row') press(key);
     refresh();
   });
@@ -216,8 +238,7 @@
   borderless.addEventListener('change', refresh);
   gapEl.addEventListener('input', refreshSoon);
   sizeEl.addEventListener('input', function () {
-    state.per_row = Number(sizeEl.max) + 1 - Number(sizeEl.value);
-    showPerRow(state.per_row);
+    state.per_row = columns(sizeEl.value);
     refreshSoon();
   });
 
