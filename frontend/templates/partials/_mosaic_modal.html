@@ -1,7 +1,9 @@
 {# Save as image (#137): the completions on screen, stitched into one picture.
    The server draws the preview with the same code as the saved file, and
    saves into Downloads itself (the desktop shell has no download handling).
-   Filters and sort are read off the page's own form each time. #}
+   Filters and sort are read off the page's own form each time. Opens on the
+   covers the grid is showing; the list view has none, so it leaves this out. #}
+{% set shape = "h" if view_mode == "grid_h" else "v" %}
 {% macro segment(name, label, options, current) %}
 <div class="btn-group btn-group-sm" role="group" aria-label="{{ label }}">
   {% for value, text in options %}
@@ -23,7 +25,7 @@
       </div>
       <div class="modal-body cgt-mosaic__options">
         <span class="text-secondary">Covers</span>
-        <div>{{ segment("shape", "Cover shape", [("v", "Vertical"), ("h", "Horizontal")], "v") }}</div>
+        <div>{{ segment("shape", "Cover shape", [("v", "Vertical"), ("h", "Horizontal")], shape) }}</div>
         <span class="text-secondary">Per row</span>
         <div class="d-flex align-items-center gap-2 flex-wrap">
           <div class="btn-group btn-group-sm" role="group" aria-label="Covers per row">
@@ -64,7 +66,7 @@
   var strip = document.getElementById('mosaic-strip');
   var even = document.getElementById('mosaic-even');
   // per_row 0 lets the server suggest one.
-  var state = { shape: 'v', size: 'regular', fmt: 'png', per_row: 0 };
+  var state = { shape: {{ shape | tojson }}, size: 'regular', fmt: 'png', per_row: 0 };
   var info = null, latest = 0;
 
   function query() {

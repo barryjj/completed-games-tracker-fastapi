@@ -150,9 +150,23 @@ def test_completions_page_loads(client):
 
 def test_completions_offers_the_mosaic_beside_the_sort(client):
     _signup_and_login(client)
-    body = client.get("/completions").text
+    body = client.get("/completions?view_mode=grid_v").text
     assert body.index('id="comp-count"') < body.index('data-bs-target="#mosaicModal"') < body.index('id="comp-sort"')
     assert body.count('id="mosaicModal"') == 1
+
+
+@pytest.mark.parametrize(("view", "shape"), [("grid_v", "v"), ("grid_h", "h")])
+def test_mosaic_opens_on_the_covers_the_grid_shows(client, view, shape):
+    _signup_and_login(client)
+    body = client.get(f"/completions?view_mode={view}").text
+    assert f'state = {{ shape: "{shape}"' in body
+    pressed = re.findall(r'data-mosaic="shape" data-value="(.)"\s+aria-pressed="true"', body)
+    assert pressed == [shape]
+
+
+def test_completions_list_view_has_no_mosaic(client):
+    _signup_and_login(client)
+    assert "mosaicModal" not in client.get("/completions?view_mode=list").text
 
 
 def test_completions_grid_view_renders(client):

@@ -429,7 +429,9 @@ function resetCompletionForm() {
 <div class="d-flex align-items-baseline justify-content-between gap-2 mb-2">
   <small class="text-secondary" id="comp-count">{{ completions | length }} completion{{ 's' if completions | length != 1 }}</small>
   <div class="d-flex align-items-center gap-2">
+  {% if view_mode != 'list' %}
   <button type="button" class="btn btn-surface btn-sm" data-bs-toggle="modal" data-bs-target="#mosaicModal">Save as image</button>
+  {% endif %}
   <select class="form-select form-select-sm cgt-sort-quiet" id="comp-sort" name="sort" form="comp-filters-form" aria-label="Sort">
     <option value="date_desc"  {% if sort == 'date_desc'  %}selected{% endif %}>Date (newest)</option>
     <option value="date_asc"   {% if sort == 'date_asc'   %}selected{% endif %}>Date (oldest)</option>
@@ -438,7 +440,7 @@ function resetCompletionForm() {
   </select>
   </div>
 </div>
-{% include "partials/_mosaic_modal.html" %}
+{% if view_mode != 'list' %}{% include "partials/_mosaic_modal.html" %}{% endif %}
 {# ── Remember filters (#189) ──────────────────────────────────────────────
    COOKIES, not localStorage: the server reads these to bind the filters into
    the FIRST render, so the list paints already filtered. localStorage was tried

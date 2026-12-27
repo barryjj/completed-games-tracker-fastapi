@@ -428,7 +428,8 @@ filter form with `form=`: triggers bind to it once, at load. The count is then
 refreshed with `hx-select-oob`. Completions only so far.
 
 ### Save as image (#137)
-A grey button beside the sort opens `partials/_mosaic_modal.html`: a preview,
+In the grid views only, a grey button beside the sort opens
+`partials/_mosaic_modal.html`, starting on the covers the grid shows: a preview,
 then a label | control grid (`.cgt-mosaic__options`). The preview is drawn by the
 server with the same code as the saved file, so never mock it in CSS. It uses the
 filters and sort on the page. The server writes the file to Downloads itself:
