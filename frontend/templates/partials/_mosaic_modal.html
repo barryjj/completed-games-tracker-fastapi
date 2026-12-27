@@ -1,0 +1,185 @@
+{# Save as image (#137): the completions on screen, stitched into one picture.
+   The server draws the preview with the same code as the saved file, and
+   saves into Downloads itself (the desktop shell has no download handling).
+   Filters and sort are read off the page's own form each time. #}
+{% macro segment(name, label, options, current) %}
+<div class="btn-group btn-group-sm" role="group" aria-label="{{ label }}">
+  {% for value, text in options %}
+  <button type="button" class="btn btn-surface {% if value == current %}active{% endif %}" data-mosaic="{{ name }}" data-value="{{ value }}"
+          aria-pressed="{{ 'true' if value == current else 'false' }}">{{ text }}</button>
+  {% endfor %}
+</div>
+{% endmacro %}
+<div class="modal fade" id="mosaicModal" tabindex="-1" aria-labelledby="mosaicModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="mosaicModalLabel">Save as image</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="cgt-mosaic__preview">
+        <img id="mosaic-img" alt="Preview of the image" hidden>
+        <span class="text-secondary" id="mosaic-note"></span>
+      </div>
+      <div class="modal-body cgt-mosaic__options">
+        <span class="text-secondary">Covers</span>
+        <div>{{ segment("shape", "Cover shape", [("v", "Vertical"), ("h", "Horizontal")], "v") }}</div>
+        <span class="text-secondary">Per row</span>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Covers per row">
+            <button type="button" class="btn btn-surface" data-mosaic-step="-1" aria-label="Fewer per row">−</button>
+            <span class="btn btn-surface cgt-mosaic__count" id="mosaic-per-row" aria-live="polite"></span>
+            <button type="button" class="btn btn-surface" data-mosaic-step="1" aria-label="More per row">+</button>
+          </div>
+          <span class="d-flex align-items-center gap-2" id="mosaic-even" hidden>
+            <small class="text-secondary">Even rows:</small>
+            <span class="btn-group btn-group-sm" role="group" aria-label="Even rows"></span>
+          </span>
+        </div>
+        <span class="text-secondary">Title</span>
+        <div class="form-check mb-0">
+          <input class="form-check-input" type="checkbox" id="mosaic-strip">
+          <label class="form-check-label" for="mosaic-strip">“<span id="mosaic-title"></span>” along the top</label>
+        </div>
+        <span class="text-secondary">Size</span>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+          {{ segment("size", "Image size", [("regular", "Regular"), ("large", "Large")], "regular") }}
+          {{ segment("fmt", "File type", [("png", "PNG"), ("jpg", "JPG")], "png") }}
+        </div>
+      </div>
+      <div class="modal-footer">
+        <small class="text-secondary me-auto" id="mosaic-facts" role="status"></small>
+        <button type="button" class="btn btn-primary btn-sm" id="mosaic-save" disabled>Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var modal = document.getElementById('mosaicModal');
+  var img = document.getElementById('mosaic-img');
+  var note = document.getElementById('mosaic-note');
+  var facts = document.getElementById('mosaic-facts');
+  var save = document.getElementById('mosaic-save');
+  var strip = document.getElementById('mosaic-strip');
+  var even = document.getElementById('mosaic-even');
+  // per_row 0 lets the server suggest one.
+  var state = { shape: 'v', size: 'regular', fmt: 'png', per_row: 0 };
+  var info = null, latest = 0;
+
+  function query() {
+    var p = new URLSearchParams(new FormData(document.getElementById('comp-filters-form')));
+    Object.keys(state).forEach(function (k) { p.set(k, state[k]); });
+    p.set('strip', strip.checked ? '1' : '0');
+    return p.toString();
+  }
+
+  function showNote(text) {
+    img.hidden = true;
+    note.hidden = false;
+    note.textContent = text;
+  }
+
+  function describe() {
+    var ratio = info.width / info.height;
+    var parts = [info.per_row + ' × ' + info.rows, ratio > 1.15 ? 'wide' : ratio < 0.87 ? 'tall' : 'about square'];
+    parts.push(info.last_row === info.per_row ? 'every row full' : info.last_row + ' centred in the last row');
+    parts.push(info.width + ' × ' + info.height + ' pixels');
+    if (info.repeats) parts.push('replays shown once');
+    facts.textContent = parts.join(' · ');
+    document.getElementById('mosaic-per-row').textContent = info.per_row;
+    document.getElementById('mosaic-title').textContent = info.title;
+    modal.querySelector('[data-mosaic-step="-1"]').disabled = info.per_row <= 1;
+    modal.querySelector('[data-mosaic-step="1"]').disabled = info.per_row >= info.max_per_row;
+    even.hidden = !info.even.length;
+    even.lastElementChild.replaceChildren.apply(even.lastElementChild, info.even.map(function (n) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-surface' + (n === info.per_row ? ' active' : '');
+      b.dataset.mosaic = 'per_row';
+      b.dataset.value = n;
+      b.textContent = n;
+      return b;
+    }));
+  }
+
+  // The old picture stays up until the new one has loaded; an answer that
+  // arrives after a later click is dropped.
+  function refresh() {
+    var turn = ++latest, qs = query();
+    save.disabled = true;
+    fetch('/completions/mosaic?' + qs).then(function (r) {
+      if (!r.ok) throw new Error();
+      return r.json();
+    }).then(function (data) {
+      if (turn !== latest) return;
+      if (!data.games) {
+        info = null;
+        facts.textContent = '';
+        showNote('No completions match the filters on the page.');
+        return;
+      }
+      info = data;
+      describe();
+      save.disabled = false;
+      var next = new Image();
+      next.onload = function () {
+        if (turn !== latest) return;
+        img.src = next.src;
+        img.hidden = false;
+        note.hidden = true;
+      };
+      next.onerror = function () { if (turn === latest) showNote('The preview didn’t load.'); };
+      next.src = '/completions/mosaic/preview?' + qs + '&t=' + Date.now();
+    }).catch(function () {
+      if (turn === latest) showNote('The preview didn’t load.');
+    });
+  }
+
+  modal.addEventListener('show.bs.modal', function () {
+    state.per_row = 0;
+    info = null;
+    facts.textContent = '';
+    showNote('Drawing the preview…');
+    refresh();
+  });
+
+  modal.addEventListener('click', function (e) {
+    var step = e.target.closest('[data-mosaic-step]');
+    var pick = e.target.closest('[data-mosaic]');
+    if (step && info) {
+      state.per_row = Math.max(1, Math.min(info.max_per_row, (state.per_row || info.per_row) + Number(step.dataset.mosaicStep)));
+    } else if (pick) {
+      var key = pick.dataset.mosaic;
+      state[key] = key === 'per_row' ? Number(pick.dataset.value) : pick.dataset.value;
+      if (key === 'shape') state.per_row = 0;  // a good row of tall covers is a poor one of wide
+      if (key !== 'per_row') {
+        pick.parentElement.querySelectorAll('[data-mosaic]').forEach(function (b) {
+          b.classList.toggle('active', b === pick);
+          b.setAttribute('aria-pressed', b === pick ? 'true' : 'false');
+        });
+      }
+    } else {
+      return;
+    }
+    refresh();
+  });
+  strip.addEventListener('change', refresh);
+
+  save.addEventListener('click', function () {
+    save.disabled = true;
+    save.textContent = 'Saving…';
+    fetch('/completions/mosaic?' + query(), { method: 'POST' }).then(function (r) {
+      return r.json().then(function (body) {
+        if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : '');
+        cgtToast('Saved to Downloads: ' + body.name);
+      });
+    }).catch(function (err) {
+      cgtToast(err instanceof SyntaxError || !err.message ? 'The image didn’t save.' : err.message, 'error');
+    }).finally(function () {
+      save.textContent = 'Save';
+      save.disabled = !info;
+    });
+  });
+})();
+</script>

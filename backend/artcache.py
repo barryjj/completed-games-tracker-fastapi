@@ -91,6 +91,7 @@ DEFAULT_MODE = "all"
 LARGE_BYTES = 500 * 1024
 
 _lock = threading.Lock()
+_refresh_lock = threading.Lock()
 _mode: str | None = None
 _index: dict[str, str] = {}  # key -> file name
 _failed: set[str] = set()
@@ -167,43 +168,45 @@ def set_mode(mode: str) -> None:
 
 
 def _refresh(force: bool = False) -> None:
-    """Re-list the folder if it changed. Cheap: one stat per few seconds."""
-    global _dir_stamp, _checked_at, _mode
-    now = time.monotonic()
-    if not force and now - _checked_at < _RECHECK_SECONDS:
+    """Re-list the folder if it changed. Cheap: one stat per few seconds.
+
+    One thread lists while the rest wait. They used to carry on with the old
+    listing, which right after a start is empty, so covers asked for together
+    were all reported missing but the first.
+    """
+    global _checked_at
+    if not force and time.monotonic() - _checked_at < _RECHECK_SECONDS:
         return
-    _checked_at = now
+    with _refresh_lock:
+        if force or time.monotonic() - _checked_at >= _RECHECK_SECONDS:
+            _relist()
+            _checked_at = time.monotonic()
+
+
+def _relist() -> None:
+    global _dir_stamp, _mode, _index, _failed, _small
     _mode = _read_mode()
-    try:
-        stamp = os.stat(CACHE_DIR).st_mtime_ns
-    except FileNotFoundError:
-        with _lock:
-            _index.clear()
-            _failed.clear()
-            _small.clear()
-            _dir_stamp = None
-        return
-    if stamp == _dir_stamp:
-        return
     index: dict[str, str] = {}
     failed: set[str] = set()
     small: set[str] = set()
-    for name in os.listdir(CACHE_DIR):
-        stem, _, ext = name.partition(".")
-        if ext == "failed":
-            failed.add(stem)
-        elif ext == "small":
-            small.add(stem)
-        elif _NAME_RE.match(name):
-            index[stem] = name
+    try:
+        stamp = os.stat(CACHE_DIR).st_mtime_ns
+    except FileNotFoundError:
+        stamp = None
+    else:
+        if stamp == _dir_stamp:
+            return
+        for name in os.listdir(CACHE_DIR):
+            stem, _, ext = name.partition(".")
+            if ext == "failed":
+                failed.add(stem)
+            elif ext == "small":
+                small.add(stem)
+            elif _NAME_RE.match(name):
+                index[stem] = name
+    # Swapped whole, never emptied and refilled: readers don't take the lock.
     with _lock:
-        _index.clear()
-        _index.update(index)
-        _failed.clear()
-        _failed.update(failed)
-        _small.clear()
-        _small.update(small)
-        _dir_stamp = stamp
+        _index, _failed, _small, _dir_stamp = index, failed, small, stamp
 
 
 def local_name(url: str) -> str | None:
@@ -403,6 +406,35 @@ def download(url: str, client: httpx.Client) -> dict:
         _failed.discard(key)
         _small.discard(key)
     return {"status": "cached", "original": len(data), "stored": len(body), "reason": ""}
+
+
+def read(url: str, client: httpx.Client) -> bytes | None:
+    """An image's bytes, for drawing with (the mosaic). From the saved copy,
+    saving it first if everything is cached; otherwise fetched and not kept."""
+    if not _cacheable(url) or is_failed(url):
+        return None
+    if local_name(url) is None and get_mode() == "all":
+        download(url, client)
+    found = path_for(local_name(url) or "")
+    try:
+        if found:
+            with open(found[0], "rb") as f:
+                return f.read()
+        if get_mode() == "all":
+            return None
+        chunks, size = [], 0
+        with client.stream("GET", url) as r:
+            if r.status_code != 200:
+                return None
+            for chunk in r.iter_bytes():
+                size += len(chunk)
+                if size > _MAX_BYTES:
+                    return None
+                chunks.append(chunk)
+        return b"".join(chunks)
+    except (OSError, httpx.HTTPError) as e:
+        _logger.debug("artcache: could not read %s (%s)", url, e)
+        return None
 
 
 # ── Settings / Tools ──────────────────────────────────────────────────────────

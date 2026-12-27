@@ -367,3 +367,38 @@ def test_the_size_cap_fits_big_animated_art_but_still_stops_runaways(cache_dir, 
     url = "https://cdn.example.test/huge.webp"
     res = artcache.download(url, _client({url: (200, _animated_webp() + b"\0" * 2000)}))
     assert res["status"] == "failed" and "larger than" in res["reason"]
+
+
+def test_covers_asked_for_together_all_wait_for_the_first_listing(cache_dir, monkeypatch):
+    """Right after a start, every thread but the one listing the folder was
+    told its cover wasn't saved: half a mosaic came out blank."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    urls = [f"https://x/{n}.jpg" for n in range(8)]
+    os.makedirs(artcache.CACHE_DIR, exist_ok=True)
+    for u in urls:
+        with open(os.path.join(artcache.CACHE_DIR, f"{artcache.key_for(u)}.jpg"), "wb") as f:
+            f.write(b"x")
+    artcache.reset()
+    real = os.listdir
+
+    def slow(path):
+        time.sleep(0.1)
+        return real(path)
+
+    monkeypatch.setattr(artcache.os, "listdir", slow)
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(artcache.local_name, urls))
+
+
+def test_read_gives_bytes_saved_or_fetched(cache_dir, monkeypatch):
+    url = "https://x/a.png"
+    png = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(png, "PNG")
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=png.getvalue())))
+    artcache.set_mode("off")
+    assert artcache.read(url, client) == png.getvalue() and artcache.local_name(url) is None
+    artcache.set_mode("all")
+    assert artcache.read(url, client) and artcache.local_name(url)
+    assert artcache.read("/static/x.png", client) is None

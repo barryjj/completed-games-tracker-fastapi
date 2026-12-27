@@ -41,6 +41,8 @@ FastAPI web app and ships with a Tauri desktop shell.
 - Log a completion with a date (day, month or year precision), a playthrough count and notes.
   Repeat clears are a one-click "+1".
 - Browse by this year, last year, all time or a custom range, as a list or a cover grid.
+- **Save as image** stitches the covers of the completions on screen, a year or any other
+  filter, into one picture to share.
 - The Home dashboard shows completions per month against a yearly goal, library totals by
   platform, recent completions and recent achievement unlocks.
 

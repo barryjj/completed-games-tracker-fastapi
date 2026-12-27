@@ -1,18 +1,21 @@
 """Completions routes: the completions list/grid page, its game search, logging a
 completion, the +1 increment and existing-check helpers, deletion, and the
-completion detail pane.
+completion detail pane, and the mosaic of covers.
 
 Moved verbatim out of `pages.py` — no behaviour changes.
 """
 
 import datetime
+import logging
+import os
+from dataclasses import dataclass
 
-from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session, contains_eager, joinedload
 
-from . import achievements, models
+from . import achievements, models, mosaic
 from . import steamgriddb as sgdb
 from .models import get_db
 from .pages_common import (
@@ -21,15 +24,19 @@ from .pages_common import (
     _build_detail_pane_visuals,
     _extract_igdb_meta,
     _extract_steam_meta,
+    _grid_cover_source,
     _needs_metadata_refresh,
     _resolve_view_mode,
+    _short_date,
     get_web_user,
     remembered_filters,
     templates,
 )
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
+DOWNLOADS_DIR = os.path.expanduser("~/Downloads")
 
 COMPLETIONS_SORT_OPTIONS = ["date_desc", "date_asc", "title_asc", "title_desc"]
 COMPLETIONS_RANGES = ("year", "last_year", "all", "custom")
@@ -63,6 +70,75 @@ def _completions_range(date_range: str, completed_from: str, completed_to: str):
     return date_range, _iso_or_none(completed_from), _iso_or_none(completed_to)
 
 
+def _filtered_completions(
+    db: Session,
+    user: models.User,
+    q: str,
+    platform: str,
+    date_from: datetime.date | None,
+    date_to: datetime.date | None,
+    sort: str,
+) -> list[models.Completion]:
+    """The completions these filters match, in list order. Shared by the page
+    and the mosaic, so the image is always what's on screen."""
+    completions_q = (
+        db.query(models.Completion)
+        .join(models.Completion.library_entry)
+        .join(models.UserLibraryEntry.release)
+        .join(models.GameRelease.game)
+        .options(
+            # selectinload on artwork so the grid view + list-row thumbs don't N+1.
+            contains_eager(models.Completion.library_entry)
+            .contains_eager(models.UserLibraryEntry.release)
+            .contains_eager(models.GameRelease.game),
+            contains_eager(models.Completion.library_entry)
+            .contains_eager(models.UserLibraryEntry.release)
+            .selectinload(models.GameRelease.artwork),
+            contains_eager(models.Completion.library_entry)
+            .contains_eager(models.UserLibraryEntry.release)
+            .joinedload(models.GameRelease.platform_obj),
+            contains_eager(models.Completion.library_entry).selectinload(models.UserLibraryEntry.user_artwork),
+        )
+        .filter(models.Completion.user_id == user.id)
+    )
+    if q:
+        completions_q = completions_q.filter(models.title_search(q, models.Game.title, models.Game.display_name))
+    if platform:
+        completions_q = completions_q.filter(models.GameRelease.platform == platform)
+    if date_from:
+        completions_q = completions_q.filter(models.Completion.completed_at >= date_from)
+    if date_to:
+        completions_q = completions_q.filter(models.Completion.completed_at <= date_to)
+    # sort_order preserves the original spreadsheet row order for historical
+    # imports (manual/sync completions have sort_order NULL). It's a tiebreaker
+    # within an equal completed_at, never a substitute for it — two rows the
+    # sheet listed 1-2-3 in the same month must stay in that relative order.
+    # Critically, "that relative order" flips with the primary direction: in
+    # a newest-first list, row 2 (completed later that same day) is the more
+    # recent one and belongs ABOVE row 1, so the tiebreaker must also run
+    # descending — sorting it ascending regardless of direction put row 1
+    # above row 2 even under "newest first", which reads backwards. is_(None)
+    # sorts False (has a value) before True (NULL) so nulls always land last
+    # regardless of direction.
+    newest_first = sort in ("date_desc", "title_asc", "title_desc")
+    if sort in ("title_asc", "title_desc"):
+        title_col = func.coalesce(models.Game.display_name, models.Game.title).collate("NOCASE")
+        completions_q = completions_q.order_by(
+            title_col.asc() if sort == "title_asc" else title_col.desc(),
+            models.Completion.completed_at.desc(),
+            models.Completion.sort_order.is_(None),
+            models.Completion.sort_order.desc() if newest_first else models.Completion.sort_order.asc(),
+        )
+    else:
+        completions_q = completions_q.order_by(
+            models.Completion.completed_at.desc() if sort == "date_desc" else models.Completion.completed_at.asc(),
+            models.Completion.sort_order.is_(None),
+            models.Completion.sort_order.desc() if newest_first else models.Completion.sort_order.asc(),
+            models.Completion.id.desc(),
+        )
+    return completions_q.all()
+
+
 @router.get("/completions")
 def completions_page(
     request: Request,
@@ -94,65 +170,10 @@ def completions_page(
     date_range, date_from, date_to = _completions_range(date_range, completed_from, completed_to)
     if date_range != "custom":
         completed_from = completed_to = ""
-    completions_q = (
-        db.query(models.Completion)
-        .join(models.Completion.library_entry)
-        .join(models.UserLibraryEntry.release)
-        .join(models.GameRelease.game)
-        .options(
-            # selectinload on artwork so the grid view + list-row thumbs don't N+1.
-            contains_eager(models.Completion.library_entry)
-            .contains_eager(models.UserLibraryEntry.release)
-            .contains_eager(models.GameRelease.game),
-            contains_eager(models.Completion.library_entry)
-            .contains_eager(models.UserLibraryEntry.release)
-            .selectinload(models.GameRelease.artwork),
-            contains_eager(models.Completion.library_entry)
-            .contains_eager(models.UserLibraryEntry.release)
-            .joinedload(models.GameRelease.platform_obj),
-            contains_eager(models.Completion.library_entry).selectinload(models.UserLibraryEntry.user_artwork),
-        )
-        .filter(models.Completion.user_id == current_user.id)
-    )
     q = q.strip()
-    if q:
-        completions_q = completions_q.filter(models.title_search(q, models.Game.title, models.Game.display_name))
-    if platform:
-        completions_q = completions_q.filter(models.GameRelease.platform == platform)
-    if date_from:
-        completions_q = completions_q.filter(models.Completion.completed_at >= date_from)
-    if date_to:
-        completions_q = completions_q.filter(models.Completion.completed_at <= date_to)
     if sort not in COMPLETIONS_SORT_OPTIONS:
         sort = "date_desc"
-    # sort_order preserves the original spreadsheet row order for historical
-    # imports (manual/sync completions have sort_order NULL). It's a tiebreaker
-    # within an equal completed_at, never a substitute for it — two rows the
-    # sheet listed 1-2-3 in the same month must stay in that relative order.
-    # Critically, "that relative order" flips with the primary direction: in
-    # a newest-first list, row 2 (completed later that same day) is the more
-    # recent one and belongs ABOVE row 1, so the tiebreaker must also run
-    # descending — sorting it ascending regardless of direction put row 1
-    # above row 2 even under "newest first", which reads backwards. is_(None)
-    # sorts False (has a value) before True (NULL) so nulls always land last
-    # regardless of direction.
-    newest_first = sort in ("date_desc", "title_asc", "title_desc")
-    if sort in ("title_asc", "title_desc"):
-        title_col = func.coalesce(models.Game.display_name, models.Game.title).collate("NOCASE")
-        completions_q = completions_q.order_by(
-            title_col.asc() if sort == "title_asc" else title_col.desc(),
-            models.Completion.completed_at.desc(),
-            models.Completion.sort_order.is_(None),
-            models.Completion.sort_order.desc() if newest_first else models.Completion.sort_order.asc(),
-        )
-    else:
-        completions_q = completions_q.order_by(
-            models.Completion.completed_at.desc() if sort == "date_desc" else models.Completion.completed_at.asc(),
-            models.Completion.sort_order.is_(None),
-            models.Completion.sort_order.desc() if newest_first else models.Completion.sort_order.asc(),
-            models.Completion.id.desc(),
-        )
-    completions = completions_q.all()
+    completions = _filtered_completions(db, current_user, q, platform, date_from, date_to, sort)
     # An empty list is either a brand-new account or filters that match nothing
     # (the this-year default included); the page says which.
     has_completions = bool(completions) or (
@@ -191,6 +212,119 @@ def completions_page(
             **_base_ctx(db, current_user, request),
         },
     )
+
+
+# ── Mosaic (#137) ────────────────────────────────────────────────────────────
+
+
+@dataclass
+class _Mosaic:
+    covers: list[mosaic.Cover]
+    repeats: int  # further completions of a game already in it
+    title: str
+    filename: str
+    options: dict
+
+
+def _mosaic_request(
+    q: str = Query(""),
+    platform: str = Query(""),
+    date_range: str = Query("", alias="range"),
+    completed_from: str = Query(""),
+    completed_to: str = Query(""),
+    sort: str = Query("date_desc"),
+    shape: str = Query("v", pattern="^[vh]$"),
+    per_row: int = Query(0, ge=0, le=mosaic.MAX_PER_ROW),
+    strip: bool = Query(False),
+    size: str = Query("regular", pattern="^(regular|large)$"),
+    fmt: str = Query("png", pattern="^(png|jpg)$"),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_web_user),
+) -> _Mosaic:
+    """The page's filters plus the popup's options. Filters come from the
+    request alone: the popup sends what's on screen, so cookies stay out."""
+    date_range, date_from, date_to = _completions_range(date_range, completed_from, completed_to)
+    completions = _filtered_completions(db, current_user, q.strip(), platform, date_from, date_to, sort)
+    # One cover per game, however many times it was finished, where it first shows.
+    by_game: dict[int, models.UserLibraryEntry] = {}
+    for c in completions:
+        by_game.setdefault(c.library_entry.release.game_id, c.library_entry)
+    entries = list(by_game.values())
+    _attach_parent_fallbacks(db, entries)
+    view = "grid_v" if shape == "v" else "grid_h"
+    covers = [
+        # Only horizontal covers borrow the base game's, as in the grid.
+        mosaic.Cover(
+            e.release.game.display_title,
+            tuple(u for u in (_grid_cover_source(e, view), e._fallback_h if shape == "h" else None) if u),
+        )
+        for e in entries
+    ]
+    if date_range in ("year", "last_year") and date_from:
+        when = str(date_from.year)
+    elif date_from or date_to:
+        when = " – ".join(_short_date(d) if d else "…" for d in (date_from, date_to))
+    else:
+        when = ""
+    games = f"{len(covers)} game{'' if len(covers) == 1 else 's'} completed"
+    return _Mosaic(
+        covers=covers,
+        repeats=len(completions) - len(covers),
+        title=" · ".join(p for p in (when, platform, games) if p),
+        # Only a year goes in the file name: the rest could hold any character.
+        filename=f"Completed games {when}" if when.isdigit() else "Completed games",
+        options={"shape": shape, "per_row": per_row, "strip": strip, "size": size, "fmt": fmt},
+    )
+
+
+def _mosaic_layout(m: _Mosaic, preview: bool = False) -> mosaic.Layout:
+    if not m.covers:
+        raise HTTPException(404, "No completions match these filters.")
+    o, n = m.options, len(m.covers)
+    width = mosaic.preview_width(n, o["shape"], o["per_row"]) if preview else mosaic.SIZES[o["size"]]
+    return mosaic.layout(n, o["shape"], o["per_row"], width, o["strip"])
+
+
+@router.get("/completions/mosaic")
+def mosaic_info(m: _Mosaic = Depends(_mosaic_request)):
+    """What the popup says about the image it's previewing."""
+    if not m.covers:
+        return JSONResponse({"games": 0})
+    plan = _mosaic_layout(m)
+    return JSONResponse(
+        {
+            "games": plan.count,
+            "repeats": m.repeats,
+            "title": m.title,
+            "per_row": plan.per_row,
+            "max_per_row": min(mosaic.MAX_PER_ROW, plan.count),
+            "even": mosaic.even_rows(plan.count, plan.shape),
+            "rows": plan.rows,
+            "last_row": plan.last_row,
+            "width": plan.width,
+            "height": plan.height,
+        }
+    )
+
+
+@router.get("/completions/mosaic/preview")
+def mosaic_preview(m: _Mosaic = Depends(_mosaic_request)):
+    im = mosaic.render(m.covers, _mosaic_layout(m, preview=True), m.title, preview=True)
+    return Response(mosaic.encode(im, "jpg"), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/completions/mosaic")
+def mosaic_save(m: _Mosaic = Depends(_mosaic_request)):
+    """Save to the Downloads folder. The server and the person using it are on
+    the same machine, and the desktop shell has no download handling."""
+    im = mosaic.render(m.covers, _mosaic_layout(m), m.title)
+    fmt = m.options["fmt"]
+    try:
+        name = mosaic.save(mosaic.encode(im, fmt), DOWNLOADS_DIR, m.filename, fmt)
+    except OSError as e:
+        logger.warning("mosaic: could not save: %s", e)
+        raise HTTPException(500, "Couldn’t write to your Downloads folder.") from e
+    return JSONResponse({"name": name})
 
 
 @router.get("/completions/games/search")

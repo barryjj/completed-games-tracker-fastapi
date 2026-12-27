@@ -427,6 +427,13 @@ box until keyboard focus. Keep it **outside** the swapped area, tied to the
 filter form with `form=`: triggers bind to it once, at load. The count is then
 refreshed with `hx-select-oob`. Completions only so far.
 
+### Save as image (#137)
+A grey button beside the sort opens `partials/_mosaic_modal.html`: a preview,
+then a label | control grid (`.cgt-mosaic__options`). The preview is drawn by the
+server with the same code as the saved file, so never mock it in CSS. It uses the
+filters and sort on the page. The server writes the file to Downloads itself:
+the desktop shell has no download handling.
+
 ### Expander
 A count that opens a list under its line (`.cgt-expander`): Match review's
 "2 entries", a PSN bundle's "3 games". Coloured text with a border chevron
