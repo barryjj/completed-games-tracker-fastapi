@@ -428,7 +428,7 @@ filter form with `form=`: triggers bind to it once, at load. The count is then
 refreshed with `hx-select-oob`. Completions only so far.
 
 ### Save as image (#137)
-In the grid views only, a grey button beside the sort opens
+In the grid views only, a picture icon at the right end of the filter row opens
 `partials/_mosaic_modal.html`: a preview, then a label | control grid
 (`.cgt-mosaic__options`). The page's own icons-Size-Gap-Borderless strip comes
 first, starting where the page's is set; keep the two alike. It never changes the

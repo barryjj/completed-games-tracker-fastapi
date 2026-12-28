@@ -148,10 +148,10 @@ def test_completions_page_loads(client):
     assert b"Completions" in r.content
 
 
-def test_completions_offers_the_mosaic_beside_the_sort(client):
+def test_completions_offers_the_mosaic_at_the_end_of_the_filters(client):
     _signup_and_login(client)
     body = client.get("/completions?view_mode=grid_v").text
-    assert body.index('id="comp-count"') < body.index('data-bs-target="#mosaicModal"') < body.index('id="comp-sort"')
+    assert body.index('id="comp-remember-filters"') < body.index('data-bs-target="#mosaicModal"') < body.index('id="comp-view-drawer"')
     assert body.count('id="mosaicModal"') == 1
 
 
