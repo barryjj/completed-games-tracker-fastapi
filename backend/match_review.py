@@ -302,7 +302,7 @@ def _platform_compatible(
     return synced_norm in name_compat.get(manual_norm, set()) or manual_norm in name_compat.get(synced_norm, set())
 
 
-def _collection_mismatch(db: Session, manual_game, synced_game) -> bool:
+def _collection_mismatch(manual: models.UserLibraryEntry, synced: models.UserLibraryEntry) -> bool:
     """True when the manual entry is a game INSIDE a collection and the synced
     game is the same title sold standalone. They are not the same copy.
 
@@ -314,15 +314,11 @@ def _collection_mismatch(db: Session, manual_game, synced_game) -> bool:
     record.
 
     Deliberately one-directional: only a *collection-member manual* entry
-    against a *parentless synced* game is rejected. If the synced game sits
-    under the same parent, or the manual entry has no collection parent, this
-    says nothing and normal scoring applies.
+    against a synced game outside that collection is rejected. If they share a
+    collection, or the manual entry is in none, this says nothing and normal scoring applies.
     """
-    parent_id = getattr(manual_game, "parent_id", None)
-    if not parent_id or getattr(synced_game, "parent_id", None) == parent_id:
-        return False
-    parent = db.query(models.Game).filter(models.Game.id == parent_id).first()
-    return bool(parent and parent.is_collection)
+    mine = {c.release.game_id for c in manual.collections}
+    return bool(mine) and mine.isdisjoint(c.release.game_id for c in synced.collections)
 
 
 def scan_for_matches(db: Session, user: models.User) -> dict:
@@ -397,7 +393,7 @@ def scan_for_matches(db: Session, user: models.User) -> dict:
                     id_compat,
                     name_compat,
                 ):
-                    if _collection_mismatch(db, manual.release.game, synced.release.game):
+                    if _collection_mismatch(manual, synced):
                         continue
                     exact_synced = synced
                     break
@@ -417,7 +413,7 @@ def scan_for_matches(db: Session, user: models.User) -> dict:
                 ):
                     continue
 
-                if _collection_mismatch(db, manual.release.game, synced.release.game):
+                if _collection_mismatch(manual, synced):
                     continue
 
                 pairs_checked += 1
@@ -521,6 +517,7 @@ def merge_candidate(db: Session, candidate: models.SyncMatchCandidate, user: mod
     The manual entry was a placeholder. Merge direction:
 
     1. Move completions from manual UserLibraryEntry → synced UserLibraryEntry.
+    2. Put the synced entry in the collections the manual one was in.
     3. User artwork is NOT migrated — synced entry has official platform art
        (Steam CDN etc.); user can re-pick SGDB art if desired.
     4. Delete manual UserLibraryEntry, then its GameRelease if orphaned, then
@@ -551,6 +548,11 @@ def merge_candidate(db: Session, candidate: models.SyncMatchCandidate, user: mod
     # 1. Move completions to synced entry via direct SQL to avoid ORM
     # relationship tracking nulling the FK when manual_entry is later deleted.
     db.query(models.Completion).filter_by(library_entry_id=manual_entry.id).update({"library_entry_id": synced_entry.id})
+
+    # 2. The collections it's in, too.
+    for collection in manual_entry.collections:
+        if collection is not synced_entry and collection not in synced_entry.collections:
+            synced_entry.collections.append(collection)
 
     # User artwork is intentionally NOT migrated — the synced entry has
     # official platform artwork (Steam CDN etc.) which is better than whatever

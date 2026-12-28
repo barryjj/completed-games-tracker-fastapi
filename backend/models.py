@@ -2,7 +2,21 @@ import datetime
 import os
 from collections.abc import Iterator
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine, event
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    event,
+)
 from sqlalchemy.orm import Mapped, Session, declarative_base, mapped_column, relationship, sessionmaker
 from sqlalchemy.types import JSON
 
@@ -439,7 +453,7 @@ class Game(Base):
     is_dlc: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     # True if this entry is itself a collection (e.g. Anniversary Collection)
     is_collection: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
-    # DLC -> base game, or standalone game -> collection it belongs to
+    # DLC -> base game. Collections are UserLibraryEntry.collections, not this.
     parent_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("games.id", ondelete="SET NULL"), nullable=True, index=True)
     igdb_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
     # User-override flags. When True, the corresponding field has been explicitly
@@ -609,6 +623,16 @@ class UserArtwork(Base):
     )
 
 
+# Which games are in which collection, between two library entries (#153): each
+# copy of a collection holds its own games, and a game can be in several.
+collection_members = Table(
+    "collection_members",
+    Base.metadata,
+    Column("collection_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), primary_key=True),
+    Column("member_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+
 class UserLibraryEntry(Base):
     """User's ownership of a specific game release. One row per user+release combo."""
 
@@ -644,6 +668,22 @@ class UserLibraryEntry(Base):
         "UserLibraryEntry", remote_side="UserLibraryEntry.id", back_populates="child_entries"
     )
     child_entries: Mapped[list["UserLibraryEntry"]] = relationship("UserLibraryEntry", back_populates="parent_entry")
+    # The collections this copy is in, and (on a collection) the games in it.
+    collections: Mapped[list["UserLibraryEntry"]] = relationship(
+        "UserLibraryEntry",
+        secondary=collection_members,
+        primaryjoin=lambda: UserLibraryEntry.id == collection_members.c.member_entry_id,
+        secondaryjoin=lambda: UserLibraryEntry.id == collection_members.c.collection_entry_id,
+        order_by=lambda: collection_members.c.collection_entry_id,
+        back_populates="members",
+    )
+    members: Mapped[list["UserLibraryEntry"]] = relationship(
+        "UserLibraryEntry",
+        secondary=collection_members,
+        primaryjoin=lambda: UserLibraryEntry.id == collection_members.c.collection_entry_id,
+        secondaryjoin=lambda: UserLibraryEntry.id == collection_members.c.member_entry_id,
+        back_populates="collections",
+    )
     completions: Mapped[list["Completion"]] = relationship("Completion", back_populates="library_entry")
     user_artwork: Mapped[list["UserArtwork"]] = relationship("UserArtwork", back_populates="entry")
 

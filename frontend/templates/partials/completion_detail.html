@@ -145,6 +145,12 @@
                target="_blank" rel="noopener" class="ms-2 small">store ↗</a>
           </span>
           {% endif %}
+          {% for c, appid in other_collections %}
+          <br><a href="#" class="cgt-detail-title__parent"
+             hx-get="/library/entries/{{ c.id }}/detail"
+             hx-target="#completion-detail-content"
+             hx-swap="innerHTML">{{ c.title }}</a>
+          {% endfor %}
         </dd>
         {% endif %}
 

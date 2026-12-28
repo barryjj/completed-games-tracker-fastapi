@@ -709,3 +709,76 @@ def test_credentials(client_id: str, client_secret: str) -> tuple[bool, str]:
         return False, f"IGDB query failed: {e.response.status_code}"
     except Exception as e:
         return False, f"IGDB query error: {e}"
+
+
+# ---------------------------------------------------------------------------
+# What's in a collection (#153)
+# ---------------------------------------------------------------------------
+
+# DLC, expansion, mod, season, pack, update: IGDB files them in bundles too.
+_NOT_GAMES = {1, 2, 5, 7, 13, 14}
+
+
+def _collection_games(client_id: str, client_secret: str, where: str) -> list[dict]:
+    token = get_token(client_id, client_secret)
+    body = (
+        "fields name, game_type, first_release_date, cover.url, platforms, release_dates.date, release_dates.platform; "
+        f"where {where}; sort first_release_date asc; limit 200;"
+    )
+    resp = httpx.post(f"{_IGDB_BASE}/games", headers=_igdb_headers(client_id, token), content=body, timeout=15)
+    resp.raise_for_status()
+    out = []
+    for g in resp.json():
+        if not g.get("name") or g.get("game_type") in _NOT_GAMES:
+            continue
+        ts = g.get("first_release_date")
+        # Each platform's own first date, oldest first; undated ones follow.
+        dates: dict[int, int] = {}
+        for d in g.get("release_dates") or []:
+            pid, date = d.get("platform"), d.get("date")
+            if pid and date:
+                dates[pid] = min(int(date), dates.get(pid) or int(date))
+        platforms: list[tuple[int, int | None]] = [(pid, date) for pid, date in sorted(dates.items(), key=lambda x: x[1])]
+        platforms += [(pid, None) for pid in g.get("platforms") or [] if pid not in dates]
+        cover = (g.get("cover") or {}).get("url")
+        out.append(
+            {
+                "id": g["id"],
+                "name": g["name"],
+                "game_type": g.get("game_type"),
+                "year": datetime.datetime.fromtimestamp(ts, tz=datetime.UTC).year if ts else None,
+                "cover_url": _igdb_image_url(cover, "t_cover_small") if cover else None,
+                "platforms": platforms,
+            }
+        )
+    return out
+
+
+def games_in_collection(client_id: str, client_secret: str, collection_id: int) -> list[dict]:
+    """The games IGDB says are in a collection, oldest first, without its DLC.
+
+    `platforms` is [(IGDB platform id, first release there or None)], oldest first.
+    """
+    return _collection_games(client_id, client_secret, f"bundles = ({int(collection_id)})")
+
+
+def games_by_id(client_id: str, client_secret: str, ids: list[int]) -> list[dict]:
+    """The same shape as games_in_collection, for games picked by hand."""
+    return _collection_games(client_id, client_secret, f"id = ({','.join(str(int(i)) for i in ids)})") if ids else []
+
+
+def ids_for_steam_apps(client_id: str, client_secret: str, app_ids: list[str]) -> dict[str, set[int]]:
+    """IGDB game ids by Steam app id. An app IGDB doesn't know is left out."""
+    apps = [a for a in app_ids if a.isdigit()]
+    if not apps:
+        return {}
+    token = get_token(client_id, client_secret)
+    uids = ",".join(f'"{a}"' for a in apps)
+    body = f"fields uid, game; where external_game_source = 1 & uid = ({uids}); limit 500;"
+    resp = httpx.post(f"{_IGDB_BASE}/external_games", headers=_igdb_headers(client_id, token), content=body, timeout=15)
+    resp.raise_for_status()
+    found: dict[str, set[int]] = {}
+    for row in resp.json():
+        if row.get("game"):
+            found.setdefault(str(row["uid"]), set()).add(row["game"])
+    return found

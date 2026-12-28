@@ -228,6 +228,13 @@ def library_more(
     )
 
 
+def _owned_entry(db: Session, user: models.User, release_id: int | None) -> models.UserLibraryEntry | None:
+    """The user's copy of a release, which is what the parent pickers send."""
+    if not release_id:
+        return None
+    return db.query(models.UserLibraryEntry).filter_by(user_id=user.id, release_id=release_id).first()
+
+
 @router.post("/library/games")
 def add_game(
     request: Request,
@@ -242,12 +249,9 @@ def add_game(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
-    # Resolve parent release_id → game_id
-    parent_id: int | None = None
-    if parent_game_id:
-        parent_release = db.query(models.GameRelease).filter(models.GameRelease.id == parent_game_id).first()
-        if parent_release:
-            parent_id = parent_release.game_id
+    # The base game for DLC, or the collection it's in.
+    parent_entry = _owned_entry(db, current_user, parent_game_id)
+    parent_id = parent_entry.release.game_id if parent_entry and is_dlc else None
 
     title_clean = title.strip()
     # Manual entries: display_name defaults to title if user didn't specify a
@@ -353,6 +357,8 @@ def add_game(
         release_id=release.id,
         import_source="manual",
     )
+    if parent_entry and not is_dlc:
+        entry.collections.append(parent_entry)
     db.add(entry)
     db.commit()
     db.refresh(entry)
@@ -511,12 +517,16 @@ def edit_library_entry(
     game.is_collection = is_collection
     game.is_collection_user_set = True
 
-    # Resolve parent_game_id (release id) → game.parent_id
-    if parent_game_id:
-        parent_release = db.query(models.GameRelease).filter_by(id=parent_game_id).first()
-        game.parent_id = parent_release.game_id if parent_release else None
-    else:
-        game.parent_id = None
+    # The form shows one parent: the base game for DLC, or the first collection.
+    # Changing it swaps that one and leaves any other collections alone.
+    parent_entry = _owned_entry(db, current_user, parent_game_id)
+    if parent_entry is entry:
+        parent_entry = None
+    game.parent_id = parent_entry.release.game_id if parent_entry and is_dlc else None
+    if parent_entry is None or is_dlc:
+        entry.collections = []
+    elif parent_entry not in entry.collections:
+        entry.collections = [parent_entry, *entry.collections[1:]]
     game.parent_id_user_set = True
 
     # IGDB link — only for fully-manual games (never overwrite a sync'd game's ID).

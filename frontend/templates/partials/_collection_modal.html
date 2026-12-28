@@ -1,0 +1,111 @@
+{# Add games in this collection (#153). Opened from a collection's detail pane;
+   the list is fetched each time. Nothing is saved until Add. #}
+<div class="modal fade" id="collectionModal" tabindex="-1" aria-labelledby="collectionModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="collectionModalLabel">Add games in this collection</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div id="collection-content" class="cgt-coll-content"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var modal = document.getElementById('collectionModal');
+  var content = document.getElementById('collection-content');
+  var entryId = null, pane = null, busy = false;
+
+  window.cgtCollectionGames = function (id, target) {
+    entryId = id;
+    pane = target;
+    busy = false;
+    content.innerHTML = '<div class="modal-body text-secondary">Asking IGDB for the games…</div>';
+    bootstrap.Modal.getOrCreateInstance(modal).show();
+    fetch('/library/entries/' + id + '/collection-games').then(function (r) {
+      if (!r.ok) throw new Error();
+      return r.text();
+    }).then(function (html) {
+      if (entryId !== id) return;
+      content.innerHTML = html;
+      htmx.process(content);
+      count();
+    }).catch(function () {
+      if (entryId === id) content.innerHTML = '<div class="modal-body text-secondary">The list didn’t load. Close this and try again.</div>';
+    });
+  };
+
+  function ticked() {
+    return Array.prototype.filter.call(content.querySelectorAll('[data-pick]'), function (row) {
+      return row.querySelector('input').checked;
+    });
+  }
+
+  function count() {
+    var add = document.getElementById('collection-add');
+    if (!add) return;
+    var n = ticked().length;
+    add.disabled = !n || busy;
+    add.textContent = busy ? 'Adding…' : n ? 'Add ' + n + (n === 1 ? ' game' : ' games') : 'Add';
+    document.getElementById('collection-note').textContent = n ? 'Nothing is added until you click Add' : 'Tick a game to add it';
+  }
+
+  function pickResult(button) {
+    var search = document.getElementById('collection-search');
+    var results = document.getElementById('collection-search-results');
+    var there = content.querySelector('.cgt-coll-row[data-key="' + button.dataset.key + '"]');
+    results.innerHTML = '';
+    search.value = '';
+    if (there) {
+      there.querySelector('input').checked = true;
+      there.scrollIntoView({ block: 'nearest' });
+      return count();
+    }
+    fetch('/library/entries/' + entryId + '/collection-games/row?' + button.dataset.collAdd).then(function (r) {
+      return r.ok ? r.text() : '';
+    }).then(function (html) {
+      if (!html.trim()) return cgtToast('That one is already in this collection, or IGDB didn’t answer.', 'warning');
+      var rows = document.getElementById('collection-rows');
+      rows.insertAdjacentHTML('beforeend', html);
+      rows.lastElementChild.scrollIntoView({ block: 'nearest' });
+      count();
+    });
+  }
+
+  function add() {
+    var rows = ticked();
+    if (!rows.length || busy) return;
+    var body = new URLSearchParams();
+    rows.forEach(function (row) {
+      var platform = row.querySelector('select');
+      body.append('pick', row.dataset.pick);
+      body.append('platform', platform ? platform.value : '0');
+    });
+    busy = true;
+    count();
+    fetch('/library/entries/' + entryId + '/collection-games', { method: 'POST', body: body }).then(function (r) {
+      if (!r.ok) throw new Error();
+      return r.json();
+    }).then(function (done) {
+      bootstrap.Modal.getInstance(modal).hide();
+      var said = [];
+      if (done.added) said.push('Added ' + done.added + (done.added === 1 ? ' game' : ' games'));
+      if (done.linked) said.push((done.added ? 'put ' : 'Put ') + done.linked + ' you already had in the collection');
+      cgtToast(said.join(', ') + '.', 'success');
+      htmx.ajax('GET', '/library/entries/' + entryId + '/detail', { target: pane, swap: 'innerHTML' });
+    }).catch(function () {
+      busy = false;
+      count();
+      cgtToast('Nothing was added: something went wrong. Try again.', 'danger');
+    });
+  }
+
+  content.addEventListener('change', count);
+  content.addEventListener('click', function (e) {
+    var result = e.target.closest('[data-coll-add]');
+    if (result) return pickResult(result);
+    if (e.target.closest('#collection-add')) add();
+  });
+})();
+</script>

@@ -1,0 +1,31 @@
+{# Body and footer of "Add games in this collection" (see _collection_modal.html). #}
+<div class="modal-body">
+  <div class="fw-semibold">{{ entry.title }}</div>
+  <small class="text-secondary">{{ summary }}</small>
+  <div id="collection-rows" class="mt-2">{% include "partials/_collection_rows.html" %}</div>
+  <h6 class="cgt-coll-heading">Something missing?</h6>
+  <input type="search" class="form-control form-control-sm" id="collection-search" placeholder="Search your library and IGDB…" autocomplete="off"
+         name="q" hx-get="/library/entries/{{ entry.id }}/collection-games/search" hx-trigger="input changed delay:350ms"
+         hx-target="#collection-search-results" hx-sync="this:replace">
+  <div id="collection-search-results" class="mt-1"></div>
+  {% if members %}
+  <h6 class="cgt-coll-heading">Already in it</h6>
+  {% for m in members %}
+  {% set cover = m | grid_cover_url('grid_v') %}{% set version = m.release | release_version %}
+  <div class="cgt-coll-row">
+    {% if cover %}<img class="cgt-coll-cover" src="{{ cover }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+    {% else %}<span class="cgt-coll-cover"></span>{% endif %}
+    <div class="cgt-coll-name">
+      <div>{{ m.title }}</div>
+      {% if version %}<small class="text-secondary d-block">{{ version }}</small>{% endif %}
+    </div>
+    <span class="tag-badge {{ m.release.platform_tag_class }}">{{ m.release.display_platform }}</span>
+  </div>
+  {% endfor %}
+  {% endif %}
+</div>
+<div class="modal-footer">
+  <small class="text-secondary me-auto" id="collection-note" aria-live="polite"></small>
+  <button type="button" class="btn btn-surface btn-sm" data-bs-dismiss="modal">Cancel</button>
+  <button type="button" class="btn btn-primary btn-sm" id="collection-add"></button>
+</div>

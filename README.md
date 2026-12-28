@@ -38,6 +38,8 @@ FastAPI web app and ships with a Tauri desktop shell.
 
 ### Completions
 
+- **Add the games in a collection** from IGDB's list, each on its own platform. Games you already
+  have are linked, not copied, and a game can be in several collections.
 - Log a completion with a date (day, month or year precision), a playthrough count and notes.
   Repeat clears are a one-click "+1".
 - Browse by this year, last year, all time or a custom range, as a list or a cover grid.

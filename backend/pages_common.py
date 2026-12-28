@@ -18,8 +18,9 @@ from urllib.parse import unquote
 from fastapi import Depends, Request
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
-from sqlalchemy import func, or_
+from sqlalchemy import func
 from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from . import achievements, artcache, importer, match_review, models, users
 from .models import get_db
@@ -252,6 +253,23 @@ def _release_year(release) -> str | None:
 
 
 templates.env.filters["release_year"] = _release_year
+
+
+# IGDB's game_type, in words that tell two versions of a game apart.
+_VERSION_KINDS = {0: "original", 4: "standalone expansion", 8: "remake", 9: "remaster", 10: "expanded", 11: "port"}
+
+
+def version_label(year: int | str | None, game_type: int | None) -> str:
+    """ "2012 remaster", "1994 original": which version of a game this is."""
+    kind = _VERSION_KINDS.get(game_type, "") if game_type is not None else ""
+    return " ".join(str(x) for x in (year, kind) if x)
+
+
+def _release_version(release) -> str:
+    return version_label(_release_year(release), ((release.raw_data or {}).get("igdb") or {}).get("game_type"))
+
+
+templates.env.filters["release_version"] = _release_version
 
 _URL_RE = re.compile(r"https?://[^\s<]+")
 
@@ -549,6 +567,10 @@ def _extract_entitlement_meta(entry) -> dict:
 _STEAM_CDN_BASE = "https://cdn.akamai.steamstatic.com/steam/apps"
 
 
+def _steam_appid(release) -> str | None:
+    return release.external_id if release and release.source == "steam" else None
+
+
 def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
     """Compute the visual chrome (hero, logo, header, parent info) for a
     library detail pane render. Centralized so both library and completion
@@ -578,6 +600,11 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
             parent_entry = db.query(models.UserLibraryEntry).filter_by(user_id=entry.user_id, release_id=parent_release.id).first()
             if parent_entry:
                 parent_entry_id = parent_entry.id
+    elif entry.collections:
+        # In several collections, the first lends its art; the pane links them all.
+        parent_release = entry.collections[0].release
+        parent_game = parent_release.game
+        parent_entry_id = entry.collections[0].id
 
     def _user_art_url(art_type: str) -> str | None:
         """First UserArtwork URL for this entry matching art_type."""
@@ -630,7 +657,7 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
     # Compute a "subtitle" for DLC display_title — what's left after stripping
     # Parent appid — shown alongside the parent name in the parent row of
     # the metadata block. Just the Steam external_id; safe to be None.
-    parent_appid = parent_release.external_id if parent_release else None
+    parent_appid = _steam_appid(parent_release)
 
     # Contextual label + chip class for the parent relationship.
     # The template uses these to render the label as a colored chip
@@ -666,6 +693,7 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
         "parent_game": parent_game,
         "parent_entry_id": parent_entry_id,
         "parent_appid": parent_appid,
+        "other_collections": [] if game.parent_id else [(c, _steam_appid(c.release)) for c in entry.collections[1:]],
         "parent_label": parent_label,
         "parent_label_class": parent_label_class,
         "parent_release_id": parent_release_id,
@@ -679,11 +707,12 @@ def _library_detail_context(db: Session, entry, current_user) -> dict:
     than a copy of it that falls behind every time the pane gains a field."""
     game = entry.release.game
 
-    # Child DLC / collection members: other Game rows where parent_id == this
-    # game.id AND the current user owns at least one of their releases.
-    child_entries = []
-    if not game.is_dlc:  # only base games / collections show children
-        child_entries = (
+    # Its DLC, and the games in it if it's a collection: two separate lists.
+    # DLC is per store: a base game shared by Steam and PSN (Control Ultimate
+    # Edition) must not show the other store's DLC. Members already belong to
+    # one copy, whatever platform they're on.
+    def children(*belongs) -> list[models.UserLibraryEntry]:
+        return (
             db.query(models.UserLibraryEntry)
             .options(
                 joinedload(models.UserLibraryEntry.release).joinedload(models.GameRelease.game),
@@ -693,23 +722,13 @@ def _library_detail_context(db: Session, entry, current_user) -> dict:
             )
             .join(models.GameRelease)
             .join(models.Game)
-            .filter(
-                models.UserLibraryEntry.user_id == current_user.id,
-                models.Game.parent_id == game.id,
-                # DLC is platform-specific. When a base Game row is shared across
-                # stores (e.g. Control Ultimate Edition has both a Steam and a
-                # PSN release), an unscoped parent_id lookup leaks the other
-                # store's DLC into this pane. Require a DLC child's release to
-                # match the source of the release being viewed. Collection
-                # members are not platform-bound, so leave those unscoped.
-                or_(
-                    models.Game.is_dlc.is_(False),
-                    models.GameRelease.source == entry.release.source,
-                ),
-            )
+            .filter(models.UserLibraryEntry.user_id == current_user.id, *belongs)
             .order_by(models.Game.title)
             .all()
         )
+
+    dlc_entries = [] if game.is_dlc else children(models.Game.parent_id == game.id, models.GameRelease.source == entry.release.source)
+    member_entries = children(models.UserLibraryEntry.collections.any(models.UserLibraryEntry.id == entry.id))
 
     appdetails = (entry.release.raw_data or {}).get("appdetails") or {}
     return {
@@ -721,12 +740,30 @@ def _library_detail_context(db: Session, entry, current_user) -> dict:
         "igdb_meta": _extract_igdb_meta(entry.release),
         "psn_meta": _extract_psn_store_meta(entry.release),
         "entitlement_meta": _extract_entitlement_meta(entry),
-        "child_entries": child_entries,
+        "dlc_entries": dlc_entries,
+        "member_entries": member_entries,
         "completions": sorted(entry.completions, key=lambda c: c.completed_at, reverse=True),
         "achievement_sets": achievements.views_for(db, current_user.id, entry.release) if current_user else [],
         "current_user": current_user,
         **_build_detail_pane_visuals(db, entry, game, entry.release),
     }
+
+
+def _load_collections(db: Session, entries) -> None:
+    """Fill `collections` on every entry in one query, not one per row."""
+    ids = [e.id for e in entries]
+    loaded = (
+        db.query(models.collection_members.c.member_entry_id, models.UserLibraryEntry)
+        .join(models.UserLibraryEntry, models.UserLibraryEntry.id == models.collection_members.c.collection_entry_id)
+        .options(joinedload(models.UserLibraryEntry.release).joinedload(models.GameRelease.game))
+        .filter(models.collection_members.c.member_entry_id.in_(ids))
+        .order_by(models.UserLibraryEntry.id)
+    )
+    found: dict[int, list] = {}
+    for member_id, collection in loaded:
+        found.setdefault(member_id, []).append(collection)
+    for e in entries:
+        set_committed_value(e, "collections", found.get(e.id, []))
 
 
 def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
@@ -741,8 +778,15 @@ def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
     library. Requires current_user to look up the library entry — omit (or
     pass None) for callers where the user isn't available (completions pane).
 
+    A game in a collection borrows from the collection the same way.
+
     One batched query per data type — avoids N+1 across long lists."""
-    parent_ids = {e.release.game.parent_id for e in entries if e.release.game.parent_id}
+    _load_collections(db, entries)
+
+    def parent_of(e) -> int | None:
+        return e.release.game.parent_id or (e.collections[0].release.game_id if e.collections else None)
+
+    parent_ids = {pid for e in entries if (pid := parent_of(e))}
     parent_art: dict[int, dict[str, str | None]] = {}
     parent_meta: dict[int, dict] = {}  # game_id → {label, release_id}
 
@@ -784,13 +828,18 @@ def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
                 }
 
     for e in entries:
-        parent_id = e.release.game.parent_id
+        parent_id = parent_of(e)
         p = parent_art.get(parent_id) if parent_id else None
         e._fallback_v = (p or {}).get("cover_v")
         e._fallback_h = (p or {}).get("cover_h")
         meta = parent_meta.get(parent_id) if parent_id else None
         e._parent_label = meta["label"] if meta else ""
         e._parent_release_id = meta["release_id"] if meta else ""
+        if e.collections and not e.release.game.parent_id:
+            # The copy it's actually in, when the collection is owned twice.
+            release = e.collections[0].release
+            e._parent_label = f"{release.game.display_title} ({release.platform})"
+            e._parent_release_id = release.id
 
 
 def _get_all_platforms(db: Session) -> list[models.Platform]:
@@ -986,10 +1035,7 @@ def _build_lib_query(
     elif view == "collections":
         base_q = base_q.filter(models.Game.is_collection == True)
     elif view == "in_collection":
-        base_q = base_q.filter(
-            models.Game.parent_id != None,
-            models.Game.is_dlc == False,
-        )
+        base_q = base_q.filter(models.UserLibraryEntry.collections.any())
     elif view == "manual":
         base_q = base_q.filter(models.UserLibraryEntry.import_source == "manual")
     if missing_art:

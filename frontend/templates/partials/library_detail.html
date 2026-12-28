@@ -178,7 +178,7 @@
       {% if entitlement_meta.service %}{% set service = entitlement_meta.service %}{% include "partials/_service_badge.html" %}{% endif %}
       {% if game.is_dlc %}<span class="tag-badge tag-dlc">DLC</span>{% endif %}
       {% if game.is_collection %}<span class="tag-badge tag-collection">Collection</span>{% endif %}
-      {% if game.parent_id and not game.is_dlc %}<span class="tag-badge tag-in-collection">In collection</span>{% endif %}
+      {% if entry.collections %}<span class="tag-badge tag-in-collection">In collection</span>{% endif %}
       {% if entry.is_hidden %}<span class="tag-badge tag-in-collection">Hidden</span>{% endif %}
     </div>
 
@@ -259,6 +259,14 @@
              target="_blank" rel="noopener" class="ms-2 small">store ↗</a>
         </span>
         {% endif %}
+        {% for c, appid in other_collections %}
+        <br><a href="#" class="cgt-detail-title__parent"
+           hx-get="/library/entries/{{ c.id }}/detail"
+           hx-target="{{ pane_target or '#library-detail-content' }}"
+           hx-swap="innerHTML">{{ c.title }}</a>
+        {% if appid %}<span class="text-nowrap ms-2"><code>{{ appid }}</code>
+          <a href="https://store.steampowered.com/app/{{ appid }}/" target="_blank" rel="noopener" class="ms-2 small">store ↗</a></span>{% endif %}
+        {% endfor %}
       </dd>
       {% endif %}
 
@@ -404,19 +412,13 @@
     </div>
     {% endif %}
 
-    {% if child_entries %}
-    {# DLC / Collection list block — visually bracketed so it reads as its
-       own section (heading + tinted panel) rather than another row in the
-       form. Bounded-scroll for long lists (Dead by Daylight, etc.). #}
-    <div class="cgt-detail-block mb-3">
-      <h6 class="cgt-detail-block__heading">
-        {% if game.is_collection %}Games in this collection{% else %}DLC{% endif %}
-        <span class="text-secondary fw-normal ms-1">({{ child_entries | length }})</span>
-      </h6>
+    {# The games in a collection, then DLC: two lists, each in its own tinted
+       panel. Bounded scroll for long ones (Dead by Daylight, etc.). #}
+    {% macro child_table(entries, versions=false) %}
       <div class="cgt-detail-scroll-list">
         <table class="table table-sm table-hover mb-0 align-middle">
           <tbody>
-            {% for child in child_entries %}
+            {% for child in entries %}
             {% set _thumb = child | grid_cover_url('grid_h') %}
             <tr class="cgt-detail-child-row"
                 hx-get="/library/entries/{{ child.id }}/detail"
@@ -429,6 +431,7 @@
               <td>
                 {{ child.release.game.display_title }}
                 {% if child.is_hidden %}<small class="text-secondary ms-1">(hidden)</small>{% endif %}
+                {% if versions %}{% set _version = child.release | release_version %}{% if _version %}<small class="text-secondary d-block">{{ _version }}</small>{% endif %}{% endif %}
               </td>
               <td class="text-end text-nowrap">
                 <span class="tag-badge {{ child.release.platform_tag_class }}">{{ child.release.display_platform }}</span>
@@ -438,6 +441,23 @@
           </tbody>
         </table>
       </div>
+    {% endmacro %}
+    {% if member_entries %}
+    <div class="cgt-detail-block mb-3">
+      <h6 class="cgt-detail-block__heading d-flex align-items-center">
+        <span>Games in this collection <span class="text-secondary fw-normal ms-1">({{ member_entries | length }})</span></span>
+        {% if not (candidate or merge_candidate) %}
+        <button type="button" class="btn btn-surface btn-sm cgt-coll-open ms-auto"
+                onclick="cgtCollectionGames({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}')">Add games</button>
+        {% endif %}
+      </h6>
+      {{ child_table(member_entries, versions=true) }}
+    </div>
+    {% endif %}
+    {% if dlc_entries %}
+    <div class="cgt-detail-block mb-3">
+      <h6 class="cgt-detail-block__heading">DLC <span class="text-secondary fw-normal ms-1">({{ dlc_entries | length }})</span></h6>
+      {{ child_table(dlc_entries) }}
     </div>
     {% endif %}
 
@@ -535,7 +555,7 @@
              data-display-name="{{ (game.display_name or '') | e }}"
              data-is-dlc="{{ 'true' if game.is_dlc else 'false' }}"
              data-is-collection="{{ 'true' if game.is_collection else 'false' }}"
-             data-is-part-of-collection="{{ 'true' if (game.parent_id and not game.is_dlc) else 'false' }}"
+             data-is-part-of-collection="{{ 'true' if entry.collections else 'false' }}"
              data-parent-id="{{ game.parent_id or '' }}"
              data-parent-release-id="{{ parent_release_id or '' }}"
              data-parent-label="{{ parent_edit_label | e }}"
@@ -543,6 +563,10 @@
              data-igdb-id="{{ game.igdb_id or '' }}"
              data-platform="{{ release.display_platform | e }}"
              data-label="{{ game.display_title | e }}">Edit game</a></li>
+      {% if game.is_collection and not game.is_dlc %}
+      <li><a class="dropdown-item" href="#"
+             onclick="cgtCollectionGames({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}'); return false;">Add games in this collection</a></li>
+      {% endif %}
       <li><hr class="dropdown-divider"></li>
       {% if release.source == "steam" %}
       <li><a class="dropdown-item" href="#"

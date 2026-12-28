@@ -1,0 +1,20 @@
+{# Games to add to a collection: one row each. `pick` is what gets posted. #}
+{% for row in rows %}
+<div class="cgt-coll-row" data-pick="{{ row.pick }}" data-key="{{ 'e' ~ row.entry_id if row.entry_id else 'g' ~ row.igdb_id }}">
+  <input type="checkbox" class="form-check-input mt-0" aria-label="Add {{ row.name }}" {% if row.ticked %}checked{% endif %}>
+  {% if row.cover_url %}<img class="cgt-coll-cover" src="{{ row.cover_url }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+  {% else %}<span class="cgt-coll-cover"></span>{% endif %}
+  <div class="cgt-coll-name">
+    <div>{{ row.name }}</div>
+    {% if row.version %}<small class="text-secondary d-block">{{ row.version }}</small>{% endif %}
+    {% if row.note %}<small class="d-block {{ 'text-secondary' if row.entry_id else 'cgt-coll-warn' }}">{{ row.note }}</small>{% endif %}
+  </div>
+  {% if row.entry_id %}
+  <span class="tag-badge {{ row.platform_class }}">{{ row.platform }}</span>
+  {% else %}
+  <select class="form-select form-select-sm w-auto" aria-label="Platform for {{ row.name }}">
+    {% for p in row.platforms %}<option value="{{ p.id }}">{{ p.display_title }}</option>{% endfor %}
+  </select>
+  {% endif %}
+</div>
+{% endfor %}

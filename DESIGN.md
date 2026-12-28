@@ -427,6 +427,18 @@ box until keyboard focus. Keep it **outside** the swapped area, tied to the
 filter form with `form=`: triggers bind to it once, at load. The count is then
 refreshed with `hx-select-oob`. Completions only so far.
 
+### Collections (#153)
+A collection's pane has **Games in this collection**, and DLC in its own box
+below. Both are left out when empty, so **More > Add games in this collection**
+is always there; the box's own **Add games** button opens the same popup
+(`partials/_collection_modal.html`).
+
+The popup lists IGDB's games: tick, cover, name, version ("2012 remaster"),
+platform. The version is on every row, here and in the pane, because a remaster
+and the original share a name. Then a search, then what's already in it. A game
+is never linked by title alone: IGDB id or Steam app id decides, and when
+neither can, the row says so and starts unticked. Nothing is saved until Add.
+
 ### Save as image (#137)
 In the grid views only, a picture icon at the right end of the filter row opens
 `partials/_mosaic_modal.html`: a preview, then a label | control grid

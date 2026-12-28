@@ -22,7 +22,7 @@
       <span class="tag-badge tag-dlc">DLC</span>
     {% elif entry.release.game.is_collection %}
       <span class="tag-badge tag-collection">Collection</span>
-    {% elif entry.release.game.parent_id %}
+    {% elif entry.collections %}
       <span class="tag-badge tag-in-collection">In collection</span>
     {% endif %}
   </td>
@@ -36,7 +36,7 @@
         data-display-name="{{ (entry.release.game.display_name or '') | e }}"
         data-is-dlc="{{ 'true' if entry.release.game.is_dlc else 'false' }}"
         data-is-collection="{{ 'true' if entry.release.game.is_collection else 'false' }}"
-        data-is-part-of-collection="{{ 'true' if (entry.release.game.parent_id and not entry.release.game.is_dlc) else 'false' }}"
+        data-is-part-of-collection="{{ 'true' if entry.collections else 'false' }}"
         data-parent-id="{{ entry.release.game.parent_id or '' }}"
         data-parent-release-id="{{ entry._parent_release_id | default('') }}"
         data-parent-label="{{ entry._parent_label | default('') | e }}"

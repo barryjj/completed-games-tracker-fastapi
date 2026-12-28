@@ -4432,3 +4432,12 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
   padding: .75rem 1rem;
   border-top: 1px solid var(--ctp-surface1);
 }
+
+/* Add games in this collection (#153): tick, cover, name, platform. */
+.cgt-coll-content { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.cgt-coll-row { display: flex; align-items: center; gap: .7rem; padding: .45rem 0; border-bottom: 1px solid var(--ctp-surface0); }
+.cgt-coll-cover { flex: none; width: 32px; height: 43px; object-fit: cover; border-radius: 3px; background-color: var(--ctp-surface0); }
+.cgt-coll-name { flex: 1; min-width: 0; }
+.cgt-coll-warn { color: var(--cgt-yellow-ink); }
+.cgt-coll-heading { margin: 1rem 0 .35rem; font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--ctp-subtext); }
+.cgt-coll-open { padding: .05rem .5rem; text-transform: none; letter-spacing: 0; }

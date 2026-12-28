@@ -552,6 +552,7 @@ function resetCompletionForm() {
 
 {% if current_user and current_user.steamgriddb_api_key %}
 {% include "partials/sgdb_picker_modal.html" %}
+{% include "partials/_collection_modal.html" %}
 {% endif %}
 
 {% endblock %}

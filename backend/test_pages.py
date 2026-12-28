@@ -3872,14 +3872,16 @@ def test_borderless_needs_no_reapply_after_a_swap():
     assert "applyBorderless" not in block, "nothing wipes it now; the re-apply is dead code"
 
 
-def _make_synced_entry(db, user_id, title, platform="Steam", source="steam", parent_id=None):
-    g = models.Game(title=title, display_name=title, parent_id=parent_id)
+def _make_synced_entry(db, user_id, title, platform="Steam", source="steam", collection=None):
+    g = models.Game(title=title, display_name=title)
     db.add(g)
     db.flush()
     rel = models.GameRelease(game_id=g.id, source=source, platform=platform, external_id=f"ext-{g.id}")
     db.add(rel)
     db.flush()
-    e = models.UserLibraryEntry(user_id=user_id, release_id=rel.id, import_source=f"{source}_import")
+    e = models.UserLibraryEntry(
+        user_id=user_id, release_id=rel.id, import_source=f"{source}_import", collections=[collection] if collection else []
+    )
     db.add(e)
     db.flush()
     return e
@@ -3892,20 +3894,20 @@ def test_collection_member_does_not_match_the_standalone_release(client, db_sess
     The scanner offered to merge them — but they are different copies, and
     merging destroys the distinction the manual entry exists to record.
 
-    The veto is one-directional: collection-member manual vs parentless synced.
-    A synced game under the SAME parent still matches normally.
+    The veto is one-directional: collection-member manual vs a synced game outside it.
+    A synced game in the SAME collection still matches normally.
     """
     from backend import match_review, models
 
     token = _signup_and_login(client)
     user = db_session.query(models.User).filter_by(api_token=token).first()
 
-    collection = models.Game(title="Devil May Cry HD Collection", display_name="Devil May Cry HD Collection", is_collection=True)
-    db_session.add(collection)
+    collection = _make_synced_entry(db_session, user.id, "Devil May Cry HD Collection")
+    collection.release.game.is_collection = True
     db_session.flush()
 
-    manual = _make_named_entry(db_session, user.id, "Devil May Cry 3: Dante's Awakening - Special Edition")
-    manual.release.game.parent_id = collection.id
+    manual = _make_named_entry(db_session, user.id, "Devil May Cry 3: Special Edition")
+    manual.collections = [collection]
     _make_synced_entry(db_session, user.id, "Devil May Cry 3: Special Edition")
     db_session.commit()
 
@@ -3923,13 +3925,13 @@ def test_collection_member_still_matches_within_its_own_collection(client, db_se
     token = _signup_and_login(client)
     user = db_session.query(models.User).filter_by(api_token=token).first()
 
-    collection = models.Game(title="Some HD Collection", display_name="Some HD Collection", is_collection=True)
-    db_session.add(collection)
+    collection = _make_synced_entry(db_session, user.id, "Some HD Collection")
+    collection.release.game.is_collection = True
     db_session.flush()
 
     manual = _make_named_entry(db_session, user.id, "Bundled Game Special Edition")
-    manual.release.game.parent_id = collection.id
-    _make_synced_entry(db_session, user.id, "Bundled Game Special Edition", parent_id=collection.id)
+    manual.collections = [collection]
+    _make_synced_entry(db_session, user.id, "Bundled Game Special Edition", collection=collection)
     db_session.commit()
 
     match_review.scan_for_matches(db_session, user)

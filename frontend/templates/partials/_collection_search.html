@@ -1,0 +1,19 @@
+{# Search inside "Add games in this collection": the library first, then IGDB. #}
+{% if mine or found %}
+<div class="list-group cgt-search-results">
+  {% for e in mine %}
+  <button type="button" class="list-group-item list-group-item-action text-start" data-coll-add="pick_entry_id={{ e.id }}" data-key="e{{ e.id }}">
+    {{ e.title }}
+    <small class="text-secondary">{{ e.release.display_platform }}{% set _v = e.release | release_version %}{% if _v %} · {{ _v }}{% endif %} · in your library</small>
+  </button>
+  {% endfor %}
+  {% for g in found %}
+  <button type="button" class="list-group-item list-group-item-action text-start" data-coll-add="igdb_id={{ g.id }}" data-key="g{{ g.id }}">
+    {{ g.name }}
+    <small class="text-secondary">{% if g.year %}{{ g.year }} · {% endif %}{{ g.platforms[:3] | join(", ") }}{% if g.platforms | length > 3 %}&hellip;{% endif %}</small>
+  </button>
+  {% endfor %}
+</div>
+{% else %}
+<small class="text-secondary">No matches found</small>
+{% endif %}

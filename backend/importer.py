@@ -360,7 +360,11 @@ def _search_pool(
         if platform_id is not None:
             q = q.filter(models.GameRelease.platform_id == platform_id)
         if base_only:
-            q = q.filter(models.Game.parent_id.is_(None), models.Game.is_dlc.is_(False))
+            q = q.filter(
+                models.Game.parent_id.is_(None),
+                models.Game.is_dlc.is_(False),
+                ~models.UserLibraryEntry.collections.any(),
+            )
         return q
 
     words = _normalize_title(phrase).split()
@@ -376,6 +380,13 @@ def _search_pool(
     return q.all()
 
 
+def _under(entry: models.UserLibraryEntry):
+    """Entries that belong to `entry`: its DLC, or the games in any copy of it."""
+    game_id = entry.release.game_id
+    in_it = models.UserLibraryEntry.collections.any(models.UserLibraryEntry.release.has(models.GameRelease.game_id == game_id))
+    return or_(models.Game.parent_id == game_id, in_it)
+
+
 def _search_phrase(title: str) -> str:
     """Meaningful substring for SQL-level pool narrowing: the colon/dash
     prefix if the title has a subtitle separator, else the whole title."""
@@ -386,10 +397,8 @@ def _collection_match_entry(db: Session, user_id: int, raw_title: str, raw_colle
     """Fallback tried only when nothing else finds a match: the spreadsheet
     row named a Collection, so use that as a search hint — look for a
     library entry whose title matches raw_collection, then check whether
-    any game with parent_id pointing to it matches raw_title. parent_id
-    covers both real DLC (is_dlc=True) and a standalone game that simply
-    belongs to a collection (is_dlc=False, e.g. ToeJam & Earl under SEGA
-    Mega Drive & Genesis Classics) — same field, same meaning either way.
+    any game under it matches raw_title: its DLC, or a game in the
+    collection (e.g. ToeJam & Earl in SEGA Mega Drive & Genesis Classics).
 
     Deliberately does NOT require Game.is_collection on the matched entry:
     that flag is unreliable in practice (some real collections don't have
@@ -420,7 +429,7 @@ def _collection_match_entry(db: Session, user_id: int, raw_title: str, raw_colle
         .join(models.Game, models.GameRelease.game_id == models.Game.id)
         .filter(
             models.UserLibraryEntry.user_id == user_id,
-            models.Game.parent_id == collection_entry.release.game.id,
+            _under(collection_entry),
         )
         .all()
     )
@@ -570,7 +579,7 @@ def _prefix_match_entry(db: Session, user_id: int, raw_title: str, platform_id: 
             .filter(
                 models.UserLibraryEntry.user_id == user_id,
                 models.GameRelease.platform_id == platform_id,
-                models.Game.parent_id == entry.release.game.id,
+                _under(entry),
             )
             .all()
         )
