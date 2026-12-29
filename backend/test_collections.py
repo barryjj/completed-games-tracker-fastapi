@@ -663,3 +663,142 @@ def test_new_games_are_saved_in_a_few_requests(client, db_session, user, monkeyp
     for e in entries:
         assert e.release.description == f"About {e.release.game.igdb_id}" and e.release.artwork[0].artwork_type == "cover_v"
         assert e.release.raw_data["igdb"]["history"] == {"original": {"platforms": [NES], "year": 1970}}
+
+
+# --- from a game: put it in a collection ---
+
+GOW_BOX = game(5001, "God of War Collection", 3, 2009, (PS3, 0), (46, 1600))
+
+
+@pytest.fixture
+def gow(db_session, user, fake_igdb, monkeypatch):
+    """God of War on PS3; Sony doesn't list the collection it came in."""
+    fake_igdb.contents[0] = [GOW_BOX]
+    monkeypatch.setattr(igdb, "collections_with", lambda c, s, i: [GOW_BOX] if i == 549 else [])
+    monkeypatch.setattr(igdb, "search_collections", lambda c, s, q: [GOW_BOX] if "god" in q.lower() else [])
+    return own(db_session, user, "God of War HD", platform="PS3", igdb_id=549)
+
+
+def picks(html):
+    """name -> (pick, platforms offered, the row)"""
+    rows = {}
+    for block in re.split(r'(?=<div class="cgt-coll-row" data-pick)', html.split("Another one?")[0])[1:]:
+        pick = json.loads(
+            re.search(r'data-pick="([^"]*)"', block).group(1).replace("&#34;", '"').replace("&#39;", "'").replace("&amp;", "&")
+        )
+        rows[pick["name"]] = (pick, re.findall(r'<option value="(\d+)">([^<]+)', block), block)
+    return rows
+
+
+def put(client, entry, *rows, remove=()):
+    data = {"pick": [json.dumps(p) for p, _, _ in rows], "platform": [o[0][0] if o else "0" for _, o, _ in rows], "remove": list(remove)}
+    return client.post(f"/library/entries/{entry.id}/in-collections", data=data)
+
+
+def test_a_game_makes_the_collection_it_came_in(client, db_session, user, gow):
+    done = models.Completion(user_id=user.id, library_entry_id=gow.id, completed_at=datetime.date(2010, 1, 1))
+    db_session.add(done)
+    db_session.commit()
+    url = f"/library/entries/{gow.id}/in-collections"
+    row = picks(client.get(url).text)["God of War Collection"]
+    assert row[1][0][1] == "PS3" and "Not in your library yet" in row[2] and "checked" not in row[2]
+    assert db_session.query(models.UserLibraryEntry).count() == 1, "looking makes nothing"
+    assert put(client, gow, row).json() == {"created": 1, "added": 1, "removed": 0}
+    db_session.expire_all()
+    (box,) = gow.collections
+    assert box.release.game.is_collection and box.release.game.igdb_id == 5001 and box.release.display_platform == "PS3"
+    assert gow.completions == [done] and box.completions == []
+    # Again: it's listed as the one the game is in, and nothing is copied.
+    again = picks(client.get(url).text)
+    assert list(again) == ["God of War Collection"] and "checked" in again["God of War Collection"][2]
+    put(client, gow, row)
+    assert db_session.query(models.UserLibraryEntry).count() == 2
+    # Unticked: out of it, and both entries stay.
+    assert put(client, gow, remove=[box.id]).json() == {"created": 0, "added": 0, "removed": 1}
+    db_session.expire_all()
+    assert gow.collections == [] and db_session.query(models.UserLibraryEntry).count() == 2
+
+
+def test_a_collection_you_have_is_offered_not_copied(client, db_session, user, gow, fake_igdb):
+    box = own(db_session, user, "God of War® Collection", platform="PS3", igdb_id=5001, is_collection=True)
+    rows = picks(client.get(f"/library/entries/{gow.id}/in-collections").text)
+    assert [p["entry_id"] for p, _, _ in rows.values()] == [box.id]
+    # Not matched to IGDB, but its Steam app says which one it is.
+    dmc3 = own(db_session, user, "DMC3", igdb_id=549 + 1)
+    steam = own(db_session, user, "Some Box", source="steam", app="77", is_collection=True)
+    fake_igdb.apps["77"] = {6000}
+    found = pages_collections._collection_rows(db_session, user, dmc3, [game(6000, "Some Box", 3, 2018, (STEAM_PC, 0))])
+    assert [r.entry_id for r in found] == [steam.id]
+
+
+def test_owning_it_elsewhere_still_offers_this_platform(client, db_session, user, gow):
+    own(db_session, user, "God of War Collection", platform="PS4", igdb_id=5001, is_collection=True)
+    found = pages_collections._collection_rows(db_session, user, gow, [GOW_BOX])
+    assert [(r.entry_id is None, r.platform or r.platforms[0].display_title) for r in found] == [(False, "PS4"), (True, "PS3")]
+
+
+def test_an_emulated_game_offers_where_the_collection_was_sold(client, db_session, user, fake_igdb):
+    castlevania = own(db_session, user, "Castlevania", platform="NES", igdb_id=1)
+    listed = game(9, "Castlevania Anniversary Collection", 3, 2019, (STEAM_PC, 0), (PS4, 0))
+    (row,) = pages_collections._collection_rows(db_session, user, castlevania, [listed])
+    assert [p.display_title for p in row.platforms][:1] == ["Steam"] and "NES" not in [p.display_title for p in row.platforms]
+
+
+def test_search_and_a_name_igdb_does_not_have(client, db_session, user, gow):
+    url = f"/library/entries/{gow.id}/in-collections"
+    html = client.get(f"{url}/search?q=god of war collection").text
+    assert "igdb_id=5001" in html and "New collection" not in html
+    html = client.get(f"{url}/search?q=Origins %26 Co").text
+    assert 'data-coll-add="name=Origins%20%26%20Co"' in html
+    row = picks(client.get(f"{url}/row?name=Origins%20%26%20Co").text)["Origins & Co"]
+    assert "checked" in row[2] and row[1][0][1] == "PS3"
+    assert put(client, gow, row).json()["created"] == 1
+    other = own(db_session, user, "Chains of Olympus", platform="PS3")
+    put(client, other, row)
+    db_session.expire_all()
+    assert other.collections == gow.collections, "the same typed name is the same collection"
+    assert "checked" in picks(client.get(f"{url}/row?igdb_id=5001").text)["God of War Collection"][2]
+
+
+def test_search_lists_a_collection_you_have_once(client, db_session, user, gow):
+    url = f"/library/entries/{gow.id}/in-collections"
+    own(db_session, user, "God of War Collection", platform="PS4", igdb_id=5001, is_collection=True)
+    html = client.get(f"{url}/search?q=god of war").text
+    assert "in your library" in html and "igdb_id=5001" in html, "a PS3 copy can still be made"
+    assert "PS3" in picks(client.get(f"{url}/row?igdb_id=5001").text)["God of War Collection"][1][0]
+    own(db_session, user, "God of War® Collection", platform="PS3", is_collection=True)
+    assert "igdb_id=5001" not in client.get(f"{url}/search?q=god of war").text
+
+
+def test_only_games_go_in_collections(client, db_session, user, gow):
+    box = own(db_session, user, "Box", platform="PS3", is_collection=True)
+    dlc = own(db_session, user, "Pack", platform="PS3", is_dlc=True)
+    good = picks(client.get(f"/library/entries/{gow.id}/in-collections").text)["God of War Collection"]
+    for wrong in (box, dlc):
+        assert client.get(f"/library/entries/{wrong.id}/in-collections").status_code == 404
+        assert put(client, wrong, good).status_code == 404
+        assert "Put in a collection" not in client.get(f"/library/entries/{wrong.id}/detail").text
+    assert "Put in a collection" in client.get(f"/library/entries/{gow.id}/detail").text
+    for bad in (gow.id, dlc.id, 99999):
+        assert put(client, gow, good, ({"entry_id": bad, "name": "x"}, [], "")).status_code == 400
+    assert put(client, gow).status_code == 400
+    db_session.expire_all()
+    assert gow.collections == [], "one bad pick saves none of them"
+
+
+def test_asking_igdb_which_collections_hold_a_game(monkeypatch):
+    sent = []
+
+    def post(url, content, **kwargs):
+        sent.append(content)
+        answer = (
+            [{"id": 1, "bundles": [5, 6]}, {"id": 2, "bundles": [6]}, {"id": 3}]
+            if "fields bundles" in content
+            else [{"id": 5, "name": "Box"}]
+        )
+        return httpx.Response(200, json=answer, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(igdb, "get_token", lambda *a: "t")
+    monkeypatch.setattr(igdb.httpx, "post", post)
+    assert [g["name"] for g in igdb.collections_with("c", "s", 1)] == ["Box"]
+    assert "id = 1 | (parent_game = 1 & game_type = (10,11))" in sent[0] and "id = (5,6)" in sent[1]

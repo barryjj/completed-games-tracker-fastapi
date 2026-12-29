@@ -869,6 +869,23 @@ def games_in_collection(client_id: str, client_secret: str, collection_id: int) 
     return _with_versions(client_id, client_secret, [g for g in games if g["game_type"] not in _NOT_GAMES])
 
 
+def collections_with(client_id: str, client_secret: str, igdb_id: int) -> list[dict]:
+    """The collections IGDB says a game is in. A port or expanded release counts
+    as the game: IGDB puts the 2021 Aria of Sorrow in the Advance Collection."""
+    token = get_token(client_id, client_secret)
+    reissued = f"parent_game = {int(igdb_id)} & game_type = ({_ids(sorted(_REISSUED))})"
+    body = f"fields bundles; where id = {int(igdb_id)} | ({reissued}); limit 100;"
+    resp = httpx.post(f"{_IGDB_BASE}/games", headers=_igdb_headers(client_id, token), content=body, timeout=20)
+    resp.raise_for_status()
+    ids = sorted({b for g in resp.json() for b in g.get("bundles") or []})
+    return _games(client_id, client_secret, f"id = ({_ids(ids)})") if ids else []
+
+
+def search_collections(client_id: str, client_secret: str, query: str) -> list[dict]:
+    """Collections by name, in the shape of games_in_collection."""
+    return _games(client_id, client_secret, "game_type = 3", search=query)
+
+
 def games_by_id(client_id: str, client_secret: str, ids: list[int]) -> list[dict]:
     """The same shape as games_in_collection, for games picked by hand."""
     return _with_versions(client_id, client_secret, _games(client_id, client_secret, f"id = ({_ids(ids)})")) if ids else []

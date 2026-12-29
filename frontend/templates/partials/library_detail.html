@@ -572,6 +572,9 @@
       {% if game.is_collection and not game.is_dlc %}
       <li><a class="dropdown-item" href="#"
              onclick="cgtCollectionGames({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}'); return false;">Add games in this collection</a></li>
+      {% elif not game.is_dlc %}
+      <li><a class="dropdown-item" href="#"
+             onclick="cgtInCollections({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}'); return false;">Put in a collection</a></li>
       {% endif %}
       <li><hr class="dropdown-divider"></li>
       {% if release.source == "steam" %}

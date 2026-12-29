@@ -1,5 +1,6 @@
-{# Search inside "Add games in this collection": the library first, then IGDB. #}
-{% if mine or found %}
+{# Search inside the collection popups: the library first, then IGDB. `typed` is
+   a collection name to use as it is. #}
+{% if mine or found or typed %}
 <div class="list-group cgt-search-results">
   {% for e in mine %}
   <button type="button" class="list-group-item list-group-item-action text-start" data-coll-add="pick_entry_id={{ e.id }}" data-key="e{{ e.id }}">
@@ -13,6 +14,11 @@
     <small class="text-secondary">{% if g.year %}{{ g.year }} · {% endif %}{{ g.platforms[:3] | join(", ") }}{% if g.platforms | length > 3 %}&hellip;{% endif %}</small>
   </button>
   {% endfor %}
+  {% if typed %}
+  <button type="button" class="list-group-item list-group-item-action text-start" data-coll-add="name={{ typed | urlencode }}" data-key="n{{ typed | lower }}">
+    New collection &ldquo;{{ typed }}&rdquo;
+  </button>
+  {% endif %}
 </div>
 {% else %}
 <small class="text-secondary">No matches found</small>

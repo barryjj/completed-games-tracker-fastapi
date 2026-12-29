@@ -1,5 +1,6 @@
-{# Add games in this collection (#153). Opened from a collection's detail pane;
-   the list is fetched each time. Nothing is saved until Add. #}
+{# Two popups in one (#153), opened from the detail pane: "Add games in this
+   collection" from a collection, "Put in a collection" from a game. The list is
+   fetched each time. Nothing is saved until the button. #}
 <div class="modal fade" id="collectionModal" tabindex="-1" aria-labelledby="collectionModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-lg modal-dialog-scrollable">
     <div class="modal-content">
@@ -15,31 +16,47 @@
 (function () {
   var modal = document.getElementById('collectionModal');
   var content = document.getElementById('collection-content');
-  var entryId = null, pane = null, busy = false, finding = null;
+  var entryId = null, pane = null, busy = false, finding = null, path = '';
 
   window.cgtCollectionGames = function (id, target) {
+    open(id, target, 'collection-games', 'Add games in this collection', 'Asking IGDB for the games…');
+  };
+  window.cgtInCollections = function (id, target) {
+    open(id, target, 'in-collections', 'Put in a collection', 'Asking IGDB for its collections…');
+  };
+
+  function open(id, target, where, title, asking) {
+    path = where;
+    document.getElementById('collectionModalLabel').textContent = title;
     entryId = id;
     pane = target;
     busy = false;
     finding = null;
-    content.innerHTML = '<div class="modal-body text-secondary">Asking IGDB for the games…</div>';
+    content.innerHTML = '<div class="modal-body text-secondary">' + asking + '</div>';
     bootstrap.Modal.getOrCreateInstance(modal).show();
-    fetch('/library/entries/' + id + '/collection-games').then(function (r) {
+    fetch('/library/entries/' + id + '/' + where).then(function (r) {
       if (!r.ok) throw new Error();
       return r.text();
     }).then(function (html) {
-      if (entryId !== id) return;
+      if (entryId !== id || path !== where) return;
       content.innerHTML = html;
       htmx.process(content);
       count();
     }).catch(function () {
       if (entryId === id) content.innerHTML = '<div class="modal-body text-secondary">The list didn’t load. Close this and try again.</div>';
     });
-  };
+  }
 
   function ticked() {
     return Array.prototype.filter.call(content.querySelectorAll('[data-pick]'), function (row) {
-      return row.querySelector('input').checked;
+      return row.querySelector('input').checked && !row.dataset.inside;
+    });
+  }
+
+  // Collections the game is in that were unticked.
+  function removed() {
+    return Array.prototype.filter.call(content.querySelectorAll('[data-inside]'), function (row) {
+      return !row.querySelector('input').checked;
     });
   }
 
@@ -47,6 +64,14 @@
     var add = document.getElementById('collection-add');
     if (!add) return;
     var n = ticked().length;
+    if (path === 'in-collections') {
+      n += removed().length;
+      add.disabled = !n || busy;
+      add.textContent = busy ? 'Saving…' : 'Save';
+      document.getElementById('collection-note').textContent = n ? 'Nothing changes until you click Save' :
+        content.querySelector('[data-pick]') ? 'No changes yet' : 'Search for the collection it’s in';
+      return;
+    }
     add.disabled = !n || busy;
     add.textContent = busy ? 'Adding…' : n ? 'Add ' + n + (n === 1 ? ' game' : ' games') : 'Add';
     document.getElementById('collection-note').textContent = n ? 'Nothing is added until you click Add' : 'Tick a game to add it';
@@ -65,7 +90,7 @@
       there.scrollIntoView({ block: 'nearest' });
       return count();
     }
-    fetch('/library/entries/' + entryId + '/collection-games/row?' + button.dataset.collAdd +
+    fetch('/library/entries/' + entryId + '/' + path + '/row?' + button.dataset.collAdd +
           (spot && spot.dataset.dlc ? '&dlc_entry_id=' + spot.dataset.dlc : '')).then(function (r) {
       return r.ok ? r.text() : '';
     }).then(function (html) {
@@ -91,23 +116,27 @@
   }
 
   function add() {
-    var rows = ticked();
-    if (!rows.length || busy) return;
+    var rows = ticked(), out = removed();
+    if (!(rows.length || out.length) || busy) return;
     var body = new URLSearchParams();
     rows.forEach(function (row) {
       var platform = row.querySelector('select');
       body.append('pick', row.dataset.pick);
       body.append('platform', platform ? platform.value : '0');
     });
+    out.forEach(function (row) { body.append('remove', row.dataset.inside); });
     busy = true;
     count();
-    fetch('/library/entries/' + entryId + '/collection-games', { method: 'POST', body: body }).then(function (r) {
+    fetch('/library/entries/' + entryId + '/' + path, { method: 'POST', body: body }).then(function (r) {
       if (!r.ok) throw new Error();
       return r.json();
     }).then(function (done) {
       bootstrap.Modal.getInstance(modal).hide();
       var said = [];
-      if (done.added) said.push('Added ' + done.added + (done.added === 1 ? ' game' : ' games'));
+      if (path === 'in-collections') {
+        if (done.added) said.push('Put in ' + (done.added === 1 ? 'the collection' : done.added + ' collections'));
+        if (done.removed) said.push((done.added ? 'taken' : 'Taken') + ' out of ' + (done.removed === 1 ? (done.added ? 'another' : 'the collection') : done.removed + ' collections'));
+      } else if (done.added) said.push('Added ' + done.added + (done.added === 1 ? ' game' : ' games'));
       if (done.linked) said.push((done.added ? 'put ' : 'Put ') + done.linked + ' you already had in the collection');
       if (done.moved) said.push('moved ' + done.moved + (done.moved === 1 ? ' completion' : ' completions'));
       cgtToast(said.join(', ') + '.', 'success');
@@ -115,7 +144,7 @@
     }).catch(function () {
       busy = false;
       count();
-      cgtToast('Nothing was added: something went wrong. Try again.', 'danger');
+      cgtToast('Nothing was saved: something went wrong. Try again.', 'danger');
     });
   }
 

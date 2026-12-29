@@ -11,7 +11,7 @@
   <button type="button" class="btn btn-surface btn-sm" data-coll-find="{{ row.name }}">Find it</button>
 </div>
 {% else %}
-<div class="cgt-coll-row" data-pick="{{ row.pick }}" data-key="{{ 'e' ~ row.entry_id if row.entry_id else 'g' ~ row.igdb_id }}">
+<div class="cgt-coll-row" data-pick="{{ row.pick }}" data-key="{{ row.key }}"{% if row.inside %} data-inside="{{ row.entry_id }}"{% endif %}>
   <input type="checkbox" class="form-check-input mt-0" aria-label="Add {{ row.name }}" {% if row.ticked %}checked{% endif %}>
   {% if row.cover_url %}<img class="cgt-coll-cover" src="{{ row.cover_url }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
   {% else %}<span class="cgt-coll-cover"></span>{% endif %}

@@ -11,6 +11,9 @@ A game's platform is what the version played was built for: an emulated game
 keeps its own (NES, Arcade), a remaster, a remake or a real port is on what the
 collection runs on. Steam sells some collections' games as DLC; adding one makes
 the game's own entry, and the DLC's completions move to it.
+
+The other way round, from a game's pane: put it in a collection, which is made
+if it isn't in the library (Sony lists God of War but not its collection).
 """
 
 import json
@@ -21,11 +24,12 @@ from dataclasses import dataclass, field
 import httpx
 from fastapi import APIRouter, Depends, Form, Query, Request
 from fastapi.responses import Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from . import igdb, models, titles
 from .models import get_db
-from .pages_common import get_web_user, templates, version_label
+from .pages_common import _platform_chips, get_web_user, templates, version_label
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -52,10 +56,16 @@ class Row:
     ticked: bool = True
     dlc_entry_id: int | None = None  # the DLC this game is sold as
     unknown: bool = False  # a DLC whose game couldn't be told: found by search
+    inside: bool = False  # a collection the game is in: unticking takes it out
 
     @property
     def pick(self) -> str:
         return json.dumps({"igdb_id": self.igdb_id, "entry_id": self.entry_id, "dlc_entry_id": self.dlc_entry_id, "name": self.name})
+
+    @property
+    def key(self) -> str:
+        """The same row in the list and among the search results."""
+        return f"e{self.entry_id}" if self.entry_id else f"g{self.igdb_id}" if self.igdb_id else f"n{self.name.casefold()}"
 
 
 @dataclass
@@ -497,15 +507,21 @@ def _play_as(db: Session, dlc: models.UserLibraryEntry, game: models.UserLibrary
 
 
 def _find_or_create(db: Session, user: models.User, pick: dict, platform: models.Platform) -> tuple[models.UserLibraryEntry, bool]:
-    """The user's copy of this IGDB game on this platform, made if missing."""
-    game = db.query(models.Game).filter(models.Game.igdb_id == int(pick["igdb_id"])).first()
+    """The user's copy of this IGDB game on this platform, made if missing.
+    Without an IGDB id it's a collection the user named."""
+    igdb_id = int(pick["igdb_id"]) if pick.get("igdb_id") else None
+    if igdb_id:
+        game = db.query(models.Game).filter(models.Game.igdb_id == igdb_id).first()
+    else:
+        named = models.Game.title == str(pick["name"]).strip()
+        game = db.query(models.Game).filter(named, models.Game.igdb_id.is_(None), models.Game.is_collection.is_(True)).first()
     if game is None:
         # Chosen by hand from IGDB, so no title guess may change it later.
         name = str(pick["name"]).strip()
         game = models.Game(
             title=name,
             display_name=name,
-            igdb_id=int(pick["igdb_id"]),
+            igdb_id=igdb_id,
             display_name_user_set=True,
             is_dlc_user_set=True,
             is_collection_user_set=True,
@@ -576,11 +592,223 @@ def add_collection_games(
     collection.release.game.is_collection_user_set = True
     db.commit()
 
-    credentials = _credentials(current_user)
+    _save_details(db, current_user, created)
+    return {"added": len(created), "linked": len(pick) - len(created), "moved": moved}
+
+
+def _save_details(db: Session, user: models.User, created: list[tuple[models.UserLibraryEntry, int]]) -> None:
+    credentials = _credentials(user)
     if created and credentials:
         try:
             igdb.save_new_games(db, created, *credentials)
         except Exception as exc:  # the games are in; art and details can be refreshed later
             db.rollback()
             logger.warning("collections: IGDB details failed for %d games: %s", len(created), type(exc).__name__)
-    return {"added": len(created), "linked": len(pick) - len(created), "moved": moved}
+
+
+# --- from a game: the collections it's in ---
+
+
+def _collection_row(entry: models.UserLibraryEntry, inside: bool = False) -> Row:
+    art = templates.env.filters["grid_cover_url"](entry, "grid_v")
+    row = Row(name=entry.title, cover_url=art, entry_id=entry.id, ticked=inside, inside=inside)
+    row.version = templates.env.filters["release_version"](entry.release)
+    row.platform, row.platform_class = entry.release.display_platform, entry.release.platform_tag_class
+    return row
+
+
+def _bought_on(db: Session, user: models.User, entry: models.UserLibraryEntry, listed: list[int]) -> list[models.Platform]:
+    """Where a collection could have been bought: the game's own platform first
+    if it came out there. Without IGDB's list, any platform in the library."""
+    here = entry.release.platform_obj
+    if listed:
+        found = {p.igdb_id: p for p in db.query(models.Platform).filter(models.Platform.igdb_id.in_(listed))}
+        options = [found[i] for i in listed if i in found]
+        if _PC in listed:
+            steam = db.query(models.Platform).filter_by(name="Steam").first()
+            options = [steam, *options] if steam else options
+        if here in options:
+            options.insert(0, here)
+    else:
+        ids = db.query(models.GameRelease.platform_id).join(models.UserLibraryEntry).filter(models.UserLibraryEntry.user_id == user.id)
+        used = db.query(models.Platform).filter(models.Platform.id.in_(ids.distinct())).all()
+        options = [here, *sorted(used, key=lambda p: p.display_title.casefold())]
+    return list(dict.fromkeys(p for p in options if p is not None))
+
+
+def _collection_rows(db: Session, user: models.User, entry: models.UserLibraryEntry, found: list[dict]) -> list[Row]:
+    """A row for each collection IGDB found that the game isn't in: the user's
+    own copies, and one to make where there's none on the likely platform."""
+    mine: dict[int, list[models.UserLibraryEntry]] = {}
+    apps: dict[str, models.UserLibraryEntry] = {}
+    held = or_(models.Game.is_collection.is_(True), models.Game.igdb_id.in_([g["id"] for g in found]))
+    for c in _library(db, user).filter(held, models.Game.is_dlc.is_(False)) if found else []:
+        if c.release.game.igdb_id:
+            mine.setdefault(c.release.game.igdb_id, []).append(c)
+        elif c.release.source == "steam" and c.release.external_id:
+            apps[c.release.external_id] = c
+    credentials = _credentials(user)
+    if apps and credentials:
+        for app, ids in igdb.ids_for_steam_apps(*credentials, sorted(apps)).items():
+            for i in ids:
+                mine.setdefault(i, []).append(apps[app])
+    rows = []
+    for g in found:
+        owned = mine.get(g["id"], [])
+        rows += [_collection_row(c) for c in owned if c not in entry.collections]
+        options = _bought_on(db, user, entry, [pid for pid, _ in g["platforms"]])
+        if options and not any(_is_on(c, options[0]) for c in owned):
+            row = Row(name=g["name"], version=str(g["year"] or ""), cover_url=g["cover_url"], igdb_id=g["id"], platforms=options)
+            row.note, row.ticked = "Not in your library yet", False
+            rows.append(row)
+    return sorted(rows, key=lambda r: (r.entry_id is None, r.name.casefold()))
+
+
+def _game_entry(db: Session, user: models.User, entry_id: int) -> models.UserLibraryEntry | None:
+    """An entry that can be in a collection: a game, not a DLC or a collection."""
+    entry = _entry(db, user, entry_id)
+    return entry if entry and not entry.release.game.is_dlc and not entry.release.game.is_collection else None
+
+
+@router.get("/library/entries/{entry_id}/in-collections")
+def in_collections(request: Request, entry_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_web_user)):
+    entry = _game_entry(db, current_user, entry_id)
+    if entry is None:
+        return Response(status_code=404)
+    credentials, igdb_id = _credentials(current_user), entry.release.game.igdb_id
+    rows: list[Row] = []
+    if credentials is None:
+        summary = "Add your IGDB keys in Settings to see which collections it’s in. You can still search your own."
+    elif not igdb_id:
+        summary = "This game isn’t matched to IGDB, so search for the collection."
+    else:
+        try:
+            found = igdb.collections_with(*credentials, igdb_id)
+            rows = _collection_rows(db, current_user, entry, found)
+            count = f"{len(found)} collection{'' if len(found) == 1 else 's'}"
+            summary = f"IGDB has it in {count}." if found else "IGDB doesn’t have it in a collection."
+        except httpx.HTTPError as exc:
+            logger.warning("collections: IGDB lookup for entry %d failed: %s", entry_id, type(exc).__name__)
+            summary = "IGDB didn’t answer. Close this and try again, or search your own collections."
+    rows = [*(_collection_row(c, inside=True) for c in entry.collections), *rows]
+    return templates.TemplateResponse(
+        request=request, name="partials/_in_collections.html", context={"entry": entry, "rows": rows, "summary": summary}
+    )
+
+
+@router.get("/library/entries/{entry_id}/in-collections/search")
+def search_collections(
+    request: Request, entry_id: int, q: str = Query(""), db: Session = Depends(get_db), current_user: models.User = Depends(get_web_user)
+):
+    """The user's own collections, then IGDB's, then the typed name as a new one."""
+    entry = _game_entry(db, current_user, entry_id)
+    q = q.strip()
+    if entry is None or len(q) < 2:
+        return Response("")
+    mine = (
+        _library(db, current_user)
+        .filter(models.title_search(q, models.Game.title, models.Game.display_name), models.Game.is_collection.is_(True))
+        .order_by(models.Game.title)
+        .limit(8)
+        .all()
+    )
+    found: list[dict] = []
+    credentials = _credentials(current_user)
+    if credentials:
+        try:
+            found = igdb.search_collections(*credentials, q)
+        except httpx.HTTPError as exc:
+            logger.warning("collections: IGDB search failed: %s", type(exc).__name__)
+    # One the user has where it'd be made is already in the list above.
+    found = [
+        g
+        for g in found
+        if not any(
+            _is_on(c, next(iter(_bought_on(db, current_user, entry, [pid for pid, _ in g["platforms"]])), None))
+            for c in mine
+            if c.release.game.igdb_id == g["id"] or _name_key(c.title) == _name_key(g["name"])
+        )
+    ]
+    found = [{**g, "platforms": [name for name, _ in _platform_chips(db, [pid for pid, _ in g["platforms"]])]} for g in found]
+    exact = _name_key(q) in {_name_key(x) for x in (*(e.title for e in mine), *(g["name"] for g in found))}
+    return templates.TemplateResponse(
+        request=request,
+        name="partials/_collection_search.html",
+        context={"entry": entry, "mine": mine, "found": found, "typed": "" if exact else q},
+    )
+
+
+@router.get("/library/entries/{entry_id}/in-collections/row")
+def in_collections_row(
+    request: Request,
+    entry_id: int,
+    igdb_id: int | None = Query(None),
+    pick_entry_id: int | None = Query(None),
+    name: str = Query(""),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_web_user),
+):
+    """A search result that was clicked, ticked."""
+    entry = _game_entry(db, current_user, entry_id)
+    if entry is None:
+        return Response(status_code=404)
+    rows: list[Row] = []
+    credentials = _credentials(current_user)
+    if pick_entry_id:
+        mine = _entry(db, current_user, pick_entry_id)
+        rows = [_collection_row(mine)] if mine and mine.release.game.is_collection else []
+    elif igdb_id and credentials:
+        try:
+            rows = _collection_rows(db, current_user, entry, igdb.games_by_id(*credentials, [igdb_id]))[-1:]
+        except httpx.HTTPError as exc:
+            logger.warning("collections: IGDB lookup of collection %d failed: %s", igdb_id, type(exc).__name__)
+    elif name.strip():
+        rows = [Row(name=name.strip(), note="Not on IGDB: added by name", platforms=_bought_on(db, current_user, entry, []))]
+    for row in rows:
+        row.ticked = True
+    return templates.TemplateResponse(request=request, name="partials/_collection_rows.html", context={"rows": rows})
+
+
+@router.post("/library/entries/{entry_id}/in-collections")
+def put_in_collections(
+    entry_id: int,
+    pick: list[str] = Form([]),
+    platform: list[int] = Form([]),
+    remove: list[int] = Form([]),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_web_user),
+):
+    """Put a game in the picked collections and take it out of the `remove` ones.
+    The game and its completions stay as they are."""
+    entry = _game_entry(db, current_user, entry_id)
+    if entry is None:
+        return Response(status_code=404)
+    if not (pick or remove) or len(pick) != len(platform):
+        return Response(status_code=400)
+    created: list[models.UserLibraryEntry] = []
+    for raw, platform_id in zip(pick, platform, strict=True):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        collection, new = None, False
+        if isinstance(data, dict) and data.get("entry_id"):
+            collection = _entry(db, current_user, int(data["entry_id"]))
+        elif isinstance(data, dict) and str(data.get("name") or "").strip():
+            chosen = db.get(models.Platform, platform_id)
+            collection, new = _find_or_create(db, current_user, data, chosen) if chosen else (None, False)
+        if collection is None or collection.id == entry.id or collection.release.game.is_dlc:
+            db.rollback()
+            return Response(status_code=400)
+        collection.release.game.is_collection = True
+        collection.release.game.is_collection_user_set = True
+        if new:
+            created.append(collection)
+        if collection not in entry.collections:
+            entry.collections.append(collection)
+    gone = [c for c in entry.collections if c.id in remove]
+    for c in gone:
+        entry.collections.remove(c)
+    db.commit()
+    _save_details(db, current_user, [(c, i) for c in created if (i := c.release.game.igdb_id)])
+    return {"created": len(created), "added": len(pick), "removed": len(gone)}

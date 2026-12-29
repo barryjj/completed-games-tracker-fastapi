@@ -439,6 +439,11 @@ and the original share a name. Then a search, then what's already in it. A game
 is never linked by title alone: IGDB id or Steam app id decides, and when
 neither can, the row says so and starts unticked. Nothing is saved until Add.
 
+**More > Put in a collection** on a game is the same popup the other way round:
+the collections it's in (ticked; untick to take it out), the ones IGDB says hold
+it, and a search. One that isn't in the library is made on the platform chosen,
+from IGDB or by its typed name. Only the user's tick puts a game in a collection.
+
 **Platform = what the version played was built for.** An emulated game keeps its
 own (NES, Genesis, Arcade), whatever store the collection came from. A remaster,
 a remake or a real port is on what the collection runs on. DOS counts as PC.
