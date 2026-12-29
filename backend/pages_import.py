@@ -916,6 +916,9 @@ def _badge_counts(db: Session, user_id: int) -> tuple[dict[str, int], int]:
 def _confirm_add_to_existing(db: Session, current_user: models.User, candidate) -> None:
     """Log the candidate's rows as completions against its matched library
     entry (skipping exact duplicates) and mark it confirmed. Caller commits."""
+    matched = db.get(models.UserLibraryEntry, candidate.library_entry_id)
+    if matched is not None:
+        candidate.library_entry_id = matched.for_completions.id
     for row in candidate.rows:
         if not row.completed_at:
             continue

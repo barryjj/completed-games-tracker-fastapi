@@ -172,13 +172,7 @@
         </dd>
         {% endif %}
 
-        {% if steam_meta.released %}
-        <dt>Released</dt>
-        <dd>{{ steam_meta.released }}</dd>
-        {% elif igdb_meta.year %}
-        <dt>Released</dt>
-        <dd>{{ igdb_meta.year }}</dd>
-        {% endif %}
+        {% include "partials/_release_lines.html" %}
 
         {% if steam_meta.developers %}
         <dt>Developer</dt>

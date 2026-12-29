@@ -15,12 +15,13 @@
 (function () {
   var modal = document.getElementById('collectionModal');
   var content = document.getElementById('collection-content');
-  var entryId = null, pane = null, busy = false;
+  var entryId = null, pane = null, busy = false, finding = null;
 
   window.cgtCollectionGames = function (id, target) {
     entryId = id;
     pane = target;
     busy = false;
+    finding = null;
     content.innerHTML = '<div class="modal-body text-secondary">Asking IGDB for the games…</div>';
     bootstrap.Modal.getOrCreateInstance(modal).show();
     fetch('/library/entries/' + id + '/collection-games').then(function (r) {
@@ -57,20 +58,36 @@
     var there = content.querySelector('.cgt-coll-row[data-key="' + button.dataset.key + '"]');
     results.innerHTML = '';
     search.value = '';
-    if (there) {
+    var spot = finding;
+    finding = null;
+    if (there && !spot) {
       there.querySelector('input').checked = true;
       there.scrollIntoView({ block: 'nearest' });
       return count();
     }
-    fetch('/library/entries/' + entryId + '/collection-games/row?' + button.dataset.collAdd).then(function (r) {
+    fetch('/library/entries/' + entryId + '/collection-games/row?' + button.dataset.collAdd +
+          (spot && spot.dataset.dlc ? '&dlc_entry_id=' + spot.dataset.dlc : '')).then(function (r) {
       return r.ok ? r.text() : '';
     }).then(function (html) {
       if (!html.trim()) return cgtToast('That one is already in this collection, or IGDB didn’t answer.', 'warning');
       var rows = document.getElementById('collection-rows');
-      rows.insertAdjacentHTML('beforeend', html);
-      rows.lastElementChild.scrollIntoView({ block: 'nearest' });
+      if (there) there.remove();
+      if (spot) spot.insertAdjacentHTML('afterend', html);
+      else rows.insertAdjacentHTML('beforeend', html);
+      (spot ? spot.nextElementSibling : rows.lastElementChild).scrollIntoView({ block: 'nearest' });
+      if (spot) spot.remove();
       count();
     });
+  }
+
+  // A DLC whose game IGDB couldn't name: the next search result takes its place.
+  function find(button) {
+    var search = document.getElementById('collection-search');
+    finding = button.closest('.cgt-coll-row');
+    search.value = button.dataset.collFind;
+    search.scrollIntoView({ block: 'center' });
+    search.focus();
+    search.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   function add() {
@@ -92,6 +109,7 @@
       var said = [];
       if (done.added) said.push('Added ' + done.added + (done.added === 1 ? ' game' : ' games'));
       if (done.linked) said.push((done.added ? 'put ' : 'Put ') + done.linked + ' you already had in the collection');
+      if (done.moved) said.push('moved ' + done.moved + (done.moved === 1 ? ' completion' : ' completions'));
       cgtToast(said.join(', ') + '.', 'success');
       htmx.ajax('GET', '/library/entries/' + entryId + '/detail', { target: pane, swap: 'innerHTML' });
     }).catch(function () {
@@ -105,6 +123,8 @@
   content.addEventListener('click', function (e) {
     var result = e.target.closest('[data-coll-add]');
     if (result) return pickResult(result);
+    var missing = e.target.closest('[data-coll-find]');
+    if (missing) return find(missing);
     if (e.target.closest('#collection-add')) add();
   });
 })();

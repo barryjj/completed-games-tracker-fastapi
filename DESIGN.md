@@ -439,6 +439,20 @@ and the original share a name. Then a search, then what's already in it. A game
 is never linked by title alone: IGDB id or Steam app id decides, and when
 neither can, the row says so and starts unticked. Nothing is saved until Add.
 
+**Platform = what the version played was built for.** An emulated game keeps its
+own (NES, Genesis, Arcade), whatever store the collection came from. A remaster,
+a remake or a real port is on what the collection runs on. DOS counts as PC.
+
+**Games sold as DLC** (SEGA Mega Drive, Halo: MCC): adding one makes the game's
+own entry and moves the DLC's completions to it; the row says which. After that
+the pane lists the game, not the DLC, and completions can't go on the DLC. Any
+other DLC keeps its completions.
+
+**Release lines** (`partials/_release_lines.html`, both panes), from IGDB:
+**Original release** [chips], **Release year**, **Remastered** or **Remade**
+(year, chips), **On Steam** (date). A line with nothing to say is left out, and
+a game IGDB doesn't know shows the one **Released** line.
+
 ### Save as image (#137)
 In the grid views only, a picture icon at the right end of the filter row opens
 `partials/_mosaic_modal.html`: a preview, then a label | control grid

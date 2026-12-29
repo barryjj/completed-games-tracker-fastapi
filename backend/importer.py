@@ -854,11 +854,9 @@ def _best_matching_entry(
         or _library_suffix_match_entry(db, user_id, raw_title, platform_id)
         or _pool_fallback_entry(db, user_id, raw_title, platform_id)
     )
-    if direct:
-        return direct
-    if raw_collection and raw_collection.strip():
-        return _collection_match_entry(db, user_id, raw_title, raw_collection.strip())
-    return None
+    if direct is None and raw_collection and raw_collection.strip():
+        direct = _collection_match_entry(db, user_id, raw_title, raw_collection.strip())
+    return direct.for_completions if direct else None
 
 
 def rematch_pending_candidates(db: Session, user_id: int, *, unmatched_only: bool = False, on_progress=None) -> int:

@@ -22,7 +22,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
-from . import achievements, artcache, importer, match_review, models, users
+from . import achievements, artcache, igdb, importer, match_review, models, users
 from .models import get_db
 
 logger = logging.getLogger(__name__)
@@ -701,6 +701,52 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
     }
 
 
+def _platform_chips(db: Session, ids: list[int]) -> list[tuple[str, str]]:
+    """(name, badge class) for IGDB platforms. DOS is PC; one the app has no
+    platform for still gets its name."""
+    ids = list(dict.fromkeys(6 if i == 13 else i for i in ids))
+    known = {p.igdb_id: p for p in db.query(models.Platform).filter(models.Platform.igdb_id.in_(ids))}
+    chips = []
+    for i in ids:
+        if i in known:
+            chips.append((known[i].display_title, known[i].css_class))
+        elif i in igdb.OLD_PLATFORMS:
+            chips.append((igdb.OLD_PLATFORMS[i], "tag-source"))
+    return chips
+
+
+def _release_lines(db: Session, entry, steam_released: str, igdb_year, other: str = "") -> dict:
+    """When it came out: where the game first did, when it was remade, and when
+    it reached Steam. Without IGDB's history, the one date there is.
+
+    `pending` is True when IGDB hasn't been asked for the history yet."""
+    release = entry.release
+    saved = (release.raw_data or {}).get("igdb") or {}
+    past = saved.get("history") or {}
+    lines: list[dict] = []
+    original, remade = past.get("original") or {}, past.get("remade") or {}
+    if original:
+        lines.append({"label": "Original release", "chips": _platform_chips(db, original.get("platforms") or []), "text": ""})
+        lines.append({"label": "Release year", "chips": [], "text": original.get("year")})
+    if remade:
+        chips = _platform_chips(db, remade.get("platforms") or [])
+        lines.append({"label": remade["kind"], "chips": chips, "text": remade.get("year")})
+    if original:
+        on_steam = steam_released
+        if not on_steam and release.platform_obj is not None and release.platform_obj.name == "Steam":
+            # Added by hand, so its own store date is the DLC's or the collection's.
+            sold_as = [e.release for e in (*entry.dlc_copies, *entry.collections) if e.release.source == "steam"]
+            dates = [_extract_steam_meta((r.raw_data or {}).get("appdetails") or {})["released"] for r in sold_as]
+            on_steam = next((d for d in dates if d), "")
+        lines.append({"label": "On Steam", "chips": [], "text": on_steam})
+    else:
+        lines.append({"label": "Released", "chips": [], "text": steam_released or igdb_year or other})
+    return {
+        "lines": [line for line in lines if line["chips"] or line["text"]],
+        "pending": bool(release.game.igdb_id) and "history" not in saved,
+    }
+
+
 def _library_detail_context(db: Session, entry, current_user) -> dict:
     """The library detail pane's data for one entry. Shared by the pane itself
     and match review's merge preview (#221), so the preview IS the pane rather
@@ -727,18 +773,31 @@ def _library_detail_context(db: Session, entry, current_user) -> dict:
             .all()
         )
 
-    dlc_entries = [] if game.is_dlc else children(models.Game.parent_id == game.id, models.GameRelease.source == entry.release.source)
+    # A DLC with a game entry of its own is listed as that game, not twice.
+    dlc_entries = (
+        []
+        if game.is_dlc
+        else children(
+            models.Game.parent_id == game.id,
+            models.GameRelease.source == entry.release.source,
+            ~models.UserLibraryEntry.played_as.has(),
+        )
+    )
     member_entries = children(models.UserLibraryEntry.collections.any(models.UserLibraryEntry.id == entry.id))
 
     appdetails = (entry.release.raw_data or {}).get("appdetails") or {}
+    steam_meta = _extract_steam_meta(appdetails)
+    igdb_meta = _extract_igdb_meta(entry.release)
+    psn_meta = _extract_psn_store_meta(entry.release)
     return {
         "entry": entry,
         "game": game,
         "release": entry.release,
         "appdetails": appdetails,
-        "steam_meta": _extract_steam_meta(appdetails),
-        "igdb_meta": _extract_igdb_meta(entry.release),
-        "psn_meta": _extract_psn_store_meta(entry.release),
+        "steam_meta": steam_meta,
+        "igdb_meta": igdb_meta,
+        "psn_meta": psn_meta,
+        "release_lines": _release_lines(db, entry, steam_meta["released"], igdb_meta["year"], psn_meta.get("released") or ""),
         "entitlement_meta": _extract_entitlement_meta(entry),
         "dlc_entries": dlc_entries,
         "member_entries": member_entries,

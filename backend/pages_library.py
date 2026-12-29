@@ -605,6 +605,30 @@ def fetch_igdb_metadata_for_entry(
     return Response(status_code=200)
 
 
+@router.get("/library/entries/{entry_id}/release-lines")
+def release_lines(request: Request, entry_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_web_user)):
+    """The pane's release lines, once IGDB has been asked where the game first
+    came out. A pane opened before that asks for this on load."""
+    from . import igdb as _igdb
+
+    entry = db.query(models.UserLibraryEntry).filter_by(id=entry_id, user_id=current_user.id).first()
+    if not entry:
+        return Response(status_code=404)
+    release, igdb_id = entry.release, entry.release.game.igdb_id
+    saved = (release.raw_data or {}).get("igdb") or {}
+    if igdb_id and "history" not in saved and current_user.twitch_client_id and current_user.twitch_client_secret:
+        try:
+            found = _igdb.histories(current_user.twitch_client_id, current_user.twitch_client_secret, [igdb_id])
+            release.raw_data = {**(release.raw_data or {}), "igdb": {**saved, "history": found.get(igdb_id, {})}}
+            db.commit()
+        except Exception as exc:
+            logger.warning("IGDB release history failed for entry %d: %s", entry_id, type(exc).__name__)
+    lines = _library_detail_context(db, entry, current_user)["release_lines"]
+    return templates.TemplateResponse(
+        request=request, name="partials/_release_lines.html", context={"entry": entry, "release_lines": {**lines, "pending": False}}
+    )
+
+
 @router.post("/library/entries/{entry_id}/unlink-igdb")
 def unlink_igdb_for_entry(
     entry_id: int,
@@ -861,6 +885,9 @@ def search_library_games(
 
     if is_collection is not None:
         query = query.filter(models.Game.is_collection == is_collection)
+
+    if id_field == "entry":  # picking where a completion goes
+        query = query.filter(~models.UserLibraryEntry.played_as.has())
 
     # Rank by relevance, not just alphabetically: exact title, then titles that
     # start with the query, then plain substring matches — alphabetical within

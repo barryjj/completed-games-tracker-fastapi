@@ -632,6 +632,15 @@ collection_members = Table(
     Column("member_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), primary_key=True, index=True),
 )
 
+# A DLC that is a whole game (Steam sells SEGA Mega Drive's games that way), and
+# the library entry for that game. Completions go on the game, not the DLC.
+dlc_games = Table(
+    "dlc_games",
+    Base.metadata,
+    Column("dlc_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), primary_key=True),
+    Column("game_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), nullable=False, index=True),
+)
+
 
 class UserLibraryEntry(Base):
     """User's ownership of a specific game release. One row per user+release combo."""
@@ -684,6 +693,22 @@ class UserLibraryEntry(Base):
         secondaryjoin=lambda: UserLibraryEntry.id == collection_members.c.member_entry_id,
         back_populates="collections",
     )
+    # On a DLC: the entry for the game it is. On that entry: the DLC.
+    played_as: Mapped["UserLibraryEntry | None"] = relationship(
+        "UserLibraryEntry",
+        secondary=dlc_games,
+        primaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.dlc_entry_id,
+        secondaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.game_entry_id,
+        back_populates="dlc_copies",
+        uselist=False,
+    )
+    dlc_copies: Mapped[list["UserLibraryEntry"]] = relationship(
+        "UserLibraryEntry",
+        secondary=dlc_games,
+        primaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.game_entry_id,
+        secondaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.dlc_entry_id,
+        back_populates="played_as",
+    )
     completions: Mapped[list["Completion"]] = relationship("Completion", back_populates="library_entry")
     user_artwork: Mapped[list["UserArtwork"]] = relationship("UserArtwork", back_populates="entry")
 
@@ -695,6 +720,11 @@ class UserLibraryEntry(Base):
     @property
     def title(self) -> str:
         return self.release.game.display_name or self.release.game.title
+
+    @property
+    def for_completions(self) -> "UserLibraryEntry":
+        """Where a completion of this belongs: the game, for a DLC that is one."""
+        return self.played_as or self
 
 
 class AchievementDefinition(Base):

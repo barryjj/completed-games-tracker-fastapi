@@ -28,6 +28,7 @@ from .pages_common import (
     _extract_steam_meta,
     _grid_cover_source,
     _needs_metadata_refresh,
+    _release_lines,
     _resolve_view_mode,
     _short_date,
     get_web_user,
@@ -399,6 +400,7 @@ def search_completion_games(
         .options(contains_eager(models.UserLibraryEntry.release).contains_eager(models.GameRelease.game))
         .filter(
             models.UserLibraryEntry.user_id == current_user.id,
+            ~models.UserLibraryEntry.played_as.has(),
             *([models.UserLibraryEntry.is_hidden == False] if not include_hidden else []),  # noqa: E712
             models.title_search(q, models.Game.title, models.Game.display_name, word_start=True),
         )
@@ -432,6 +434,9 @@ def log_completion(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
+    chosen = db.get(models.UserLibraryEntry, library_entry_id)
+    if chosen is not None:
+        library_entry_id = chosen.for_completions.id
     if completion_id:
         completion = (
             db.query(models.Completion)
@@ -624,6 +629,7 @@ def completion_detail(
 
     visuals = _build_detail_pane_visuals(db, entry, game, release)
     appdetails = (release.raw_data or {}).get("appdetails") or {}
+    steam_meta, igdb_meta = _extract_steam_meta(appdetails), _extract_igdb_meta(release)
 
     return templates.TemplateResponse(
         request=request,
@@ -634,8 +640,9 @@ def completion_detail(
             "release": release,
             "game": game,
             "appdetails": appdetails,
-            "steam_meta": _extract_steam_meta(appdetails),
-            "igdb_meta": _extract_igdb_meta(release),
+            "steam_meta": steam_meta,
+            "igdb_meta": igdb_meta,
+            "release_lines": _release_lines(db, entry, steam_meta["released"], igdb_meta["year"]),
             "sibling_completions": sibling_completions,
             "achievement_sets": achievements.views_for(db, current_user.id, release),
             "needs_refresh": _needs_metadata_refresh(release),

@@ -1,5 +1,16 @@
 {# Games to add to a collection: one row each. `pick` is what gets posted. #}
 {% for row in rows %}
+{% if row.unknown %}
+<div class="cgt-coll-row" data-dlc="{{ row.dlc_entry_id or '' }}">
+  <span class="form-check-input m-0 invisible"></span>
+  <span class="cgt-coll-cover"></span>
+  <div class="cgt-coll-name">
+    <div>{{ row.name }}</div>
+    <small class="d-block cgt-coll-warn">{{ row.note }}</small>
+  </div>
+  <button type="button" class="btn btn-surface btn-sm" data-coll-find="{{ row.name }}">Find it</button>
+</div>
+{% else %}
 <div class="cgt-coll-row" data-pick="{{ row.pick }}" data-key="{{ 'e' ~ row.entry_id if row.entry_id else 'g' ~ row.igdb_id }}">
   <input type="checkbox" class="form-check-input mt-0" aria-label="Add {{ row.name }}" {% if row.ticked %}checked{% endif %}>
   {% if row.cover_url %}<img class="cgt-coll-cover" src="{{ row.cover_url }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
@@ -7,7 +18,7 @@
   <div class="cgt-coll-name">
     <div>{{ row.name }}</div>
     {% if row.version %}<small class="text-secondary d-block">{{ row.version }}</small>{% endif %}
-    {% if row.note %}<small class="d-block {{ 'text-secondary' if row.entry_id else 'cgt-coll-warn' }}">{{ row.note }}</small>{% endif %}
+    {% if row.note %}<small class="d-block {{ 'cgt-coll-warn' if row.warn else 'text-secondary' }}">{{ row.note }}</small>{% endif %}
   </div>
   {% if row.entry_id %}
   <span class="tag-badge {{ row.platform_class }}">{{ row.platform }}</span>
@@ -17,4 +28,5 @@
   </select>
   {% endif %}
 </div>
+{% endif %}
 {% endfor %}

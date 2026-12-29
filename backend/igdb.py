@@ -16,10 +16,13 @@ Public API surface:
 
 import datetime
 import logging
+import re
+import time
+from collections import Counter
 
 import httpx
 
-from . import models
+from . import models, titles
 
 logger = logging.getLogger(__name__)
 
@@ -451,6 +454,7 @@ def save_igdb_cover(
     igdb_game_id: int,
     client_id: str,
     client_secret: str,
+    url: str | None = None,
 ) -> "models.GameArtwork | None":
     """Fetch IGDB cover art for a game and write it to GameArtwork.
 
@@ -467,7 +471,7 @@ def save_igdb_cover(
     if existing:
         return None
 
-    url = fetch_cover_url(client_id, client_secret, igdb_game_id, size="t_cover_big")
+    url = url or fetch_cover_url(client_id, client_secret, igdb_game_id, size="t_cover_big")
     if not url:
         return None
 
@@ -534,26 +538,31 @@ def fetch_game_details(
     look far thinner than it is. The full date, the companies, and the bundle
     flag were all there for the asking.
     """
+    games = _fetch_details(client_id, client_secret, [igdb_game_id])
+    return _details(games[0]) if games else {}
+
+
+def _fetch_details(client_id: str, client_secret: str, ids: list[int]) -> list[dict]:
     token = get_token(client_id, client_secret)
     body = (
-        "fields summary, genres.name, first_release_date, artworks.url, "
+        "fields summary, genres.name, first_release_date, artworks.url, cover.url, "
         "themes.name, game_modes.name, player_perspectives.name, "
         "involved_companies.company.name, involved_companies.developer, involved_companies.publisher, "
         "game_type, franchises.name, websites.url; "
-        f"where id = {igdb_game_id}; limit 1;"
+        f"where id = ({','.join(str(int(i)) for i in ids)}); limit {len(ids)};"
     )
     resp = httpx.post(
         f"{_IGDB_BASE}/games",
         headers=_igdb_headers(client_id, token),
         content=body,
-        timeout=10,
+        timeout=15,
     )
     resp.raise_for_status()
-    games = resp.json()
-    if not games:
-        return {}
-    g = games[0]
+    return resp.json()
 
+
+def _details(g: dict) -> dict:
+    """One raw IGDB game in the shape fetch_game_details describes."""
     year = None
     ts = g.get("first_release_date")
     if ts:
@@ -587,6 +596,7 @@ def fetch_game_details(
         "franchises": _names("franchises"),
         "websites": [w["url"] for w in (g.get("websites") or []) if w.get("url")],
         "artwork_urls": artwork_urls,
+        "cover_url": _igdb_image_url(g["cover"]["url"], "t_cover_big") if (g.get("cover") or {}).get("url") else None,
     }
 
 
@@ -611,17 +621,21 @@ def save_igdb_metadata(
     igdb_game_id: int,
     client_id: str,
     client_secret: str,
+    details: dict | None = None,
 ) -> None:
     """Fetch IGDB metadata for a game and persist it on the release.
 
     Writes:
       - summary  → release.description (only if not already set)
-      - genres, year → release.raw_data['igdb']
+      - genres, year, history → release.raw_data['igdb']
       - first landscape artwork → GameArtwork(type='hero', source='igdb')
 
     Commits to DB if anything changed. Skips gracefully on empty IGDB response.
     """
-    details = fetch_game_details(client_id, client_secret, igdb_game_id)
+    if details is None:
+        details = fetch_game_details(client_id, client_secret, igdb_game_id)
+        if details:
+            details["history"] = histories(client_id, client_secret, [igdb_game_id]).get(igdb_game_id)
     if not details:
         return
 
@@ -650,6 +664,7 @@ def save_igdb_metadata(
             "game_type",
             "franchises",
             "websites",
+            "history",
         )
         if details.get(k) not in (None, [], "")
     }
@@ -719,17 +734,40 @@ def test_credentials(client_id: str, client_secret: str) -> tuple[bool, str]:
 _NOT_GAMES = {1, 2, 5, 7, 13, 14}
 
 
-def _collection_games(client_id: str, client_secret: str, where: str) -> list[dict]:
+# Systems whose games come back as the original program in an emulator, with
+# what to call the ones the app has no platform for. Anything not here is new
+# enough that a re-release on it is a real version of the game.
+OLD_PLATFORMS = {
+    4: "N64", 7: "PS1", 8: "PS2", 11: "Xbox", 15: "C64", 16: "Amiga", 18: "NES", 19: "SNES", 20: "DS", 21: "GameCube",
+    22: "GBC", 23: "Dreamcast", 24: "GBA", 25: "Amstrad CPC", 26: "ZX Spectrum", 27: "MSX", 29: "Genesis", 30: "32X",
+    32: "Saturn", 33: "Game Boy", 35: "Game Gear", 38: "PSP", 50: "3DO", 51: "Famicom Disk System", 52: "Arcade", 53: "MSX2",
+    57: "WonderSwan", 58: "Super Famicom", 59: "Atari 2600", 60: "Atari 7800", 61: "Lynx", 62: "Jaguar", 63: "Atari ST",
+    64: "Master System", 65: "Atari 8-bit", 66: "Atari 5200", 67: "Intellivision", 68: "ColecoVision", 69: "BBC Micro",
+    70: "Vectrex", 71: "VIC-20", 75: "Apple II", 77: "Sharp X1", 78: "Sega CD", 79: "Neo Geo", 80: "Neo Geo", 84: "SG-1000",
+    86: "TG-16", 87: "Virtual Boy", 93: "Commodore 16", 94: "Plus/4", 99: "Famicom", 114: "Amiga CD32", 115: "Apple IIGS",
+    118: "FM Towns", 119: "Neo Geo Pocket", 120: "Neo Geo Pocket Color", 121: "X68000", 123: "WonderSwan Color", 125: "PC-88",
+    126: "TRS-80", 128: "SuperGrafx", 129: "TI-99", 134: "Acorn Electron", 136: "Neo Geo CD", 149: "PC-98", 150: "TG-16 CD",
+    152: "FM-7", 306: "Satellaview",
+}  # fmt: skip
+_ARCADE = 52
+_REMAKE, _REMASTER = 8, 9
+_REISSUED = {10, 11}  # expanded, port: the same game again
+_AT_ONCE = 45 * 24 * 60 * 60  # platforms this close together count as one release
+
+
+def _games(client_id: str, client_secret: str, where: str, search: str = "") -> list[dict]:
+    """Games with the platforms and dates that tell versions apart, oldest first."""
     token = get_token(client_id, client_secret)
     body = (
-        "fields name, game_type, first_release_date, cover.url, platforms, release_dates.date, release_dates.platform; "
-        f"where {where}; sort first_release_date asc; limit 200;"
+        "fields name, game_type, first_release_date, cover.url, platforms, parent_game, version_parent, "
+        "release_dates.date, release_dates.platform; "
+        + (f'search "{_quoted(search)}"; where {where}; limit 10;' if search else f"where {where}; sort first_release_date asc; limit 500;")
     )
-    resp = httpx.post(f"{_IGDB_BASE}/games", headers=_igdb_headers(client_id, token), content=body, timeout=15)
+    resp = httpx.post(f"{_IGDB_BASE}/games", headers=_igdb_headers(client_id, token), content=body, timeout=20)
     resp.raise_for_status()
     out = []
     for g in resp.json():
-        if not g.get("name") or g.get("game_type") in _NOT_GAMES:
+        if not g.get("name") or not g.get("id"):
             continue
         ts = g.get("first_release_date")
         # Each platform's own first date, oldest first; undated ones follow.
@@ -741,30 +779,166 @@ def _collection_games(client_id: str, client_secret: str, where: str) -> list[di
         platforms: list[tuple[int, int | None]] = [(pid, date) for pid, date in sorted(dates.items(), key=lambda x: x[1])]
         platforms += [(pid, None) for pid in g.get("platforms") or [] if pid not in dates]
         cover = (g.get("cover") or {}).get("url")
+        kind = g.get("game_type")
         out.append(
             {
                 "id": g["id"],
                 "name": g["name"],
-                "game_type": g.get("game_type"),
+                "game_type": kind,
                 "year": datetime.datetime.fromtimestamp(ts, tz=datetime.UTC).year if ts else None,
                 "cover_url": _igdb_image_url(cover, "t_cover_small") if cover else None,
                 "platforms": platforms,
+                # What it's a version of. A DLC or an expansion has a parent
+                # too, but that is a different game.
+                "version_of": g.get("version_parent") or (g.get("parent_game") if kind in {_REMAKE, _REMASTER, *_REISSUED} else None),
             }
         )
     return out
 
 
+def _quoted(text: str) -> str:
+    return text.replace("\\", "").replace('"', "")
+
+
+def _ids(ids) -> str:
+    return ",".join(str(int(i)) for i in ids)
+
+
+def _with_versions(client_id: str, client_secret: str, games: list[dict]) -> list[dict]:
+    """Give each game `versions`: itself, what it's a version of, and so on
+    back to the original."""
+    known = {g["id"]: g for g in games}
+    for _ in range(4):
+        missing = sorted({g["version_of"] for g in known.values() if g["version_of"]} - known.keys())
+        if not missing:
+            break
+        known.update({g["id"]: g for g in _games(client_id, client_secret, f"id = ({_ids(missing)})")})
+    for g in games:
+        chain = [g]
+        while (older := known.get(chain[-1]["version_of"])) and older not in chain:
+            chain.append(older)
+        g["versions"] = [{k: v for k, v in x.items() if k != "versions"} for x in chain]
+    return games
+
+
+def first_release(game: dict) -> tuple[list[int], int | None]:
+    """The platforms a game came out on first, and the year."""
+    dated = [(pid, date) for pid, date in game["platforms"] if date]
+    if not dated:
+        return [pid for pid, _ in game["platforms"]][:1], game["year"]
+    start = dated[0][1]
+    return [pid for pid, date in dated if date - start < _AT_ONCE], datetime.datetime.fromtimestamp(start, tz=datetime.UTC).year
+
+
+def as_played(versions: list[dict]) -> list[dict]:
+    """The versions from the one inside a collection on back. IGDB files Aria of
+    Sorrow in the Advance Collection as a 2021 port with no GBA: what is played
+    there is still the GBA game, so a new port of an old game is passed over."""
+    for n, v in enumerate(versions[:-1]):
+        new = not any(pid in OLD_PLATFORMS for pid in first_release(v)[0])
+        old = any(pid in OLD_PLATFORMS for pid in first_release(versions[-1])[0])
+        if not (v["game_type"] in _REISSUED and new and old):
+            return versions[n:]
+    return versions[-1:]
+
+
+def history(versions: list[dict]) -> dict:
+    """When and where a game first came out, and when this version was remade."""
+    platforms, year = first_release(versions[-1])
+    out: dict = {"original": {"platforms": platforms[:3], "year": year}}
+    remade = next((v for v in versions[:-1] if v["game_type"] in (_REMAKE, _REMASTER)), None)
+    if remade:
+        platforms, year = first_release(remade)
+        out["remade"] = {"kind": "Remade" if remade["game_type"] == _REMAKE else "Remastered", "platforms": platforms[:3], "year": year}
+    return out
+
+
+def histories(client_id: str, client_secret: str, ids: list[int]) -> dict[int, dict]:
+    """history() by IGDB id; {} for one IGDB no longer has."""
+    found = {g["id"]: history(g["versions"]) for g in games_by_id(client_id, client_secret, ids)}
+    return {i: found.get(i, {}) for i in ids}
+
+
 def games_in_collection(client_id: str, client_secret: str, collection_id: int) -> list[dict]:
     """The games IGDB says are in a collection, oldest first, without its DLC.
 
-    `platforms` is [(IGDB platform id, first release there or None)], oldest first.
+    `platforms` is [(IGDB platform id, first release there or None)], oldest first;
+    `versions` leads back to the original.
     """
-    return _collection_games(client_id, client_secret, f"bundles = ({int(collection_id)})")
+    games = _games(client_id, client_secret, f"bundles = ({int(collection_id)})")
+    return _with_versions(client_id, client_secret, [g for g in games if g["game_type"] not in _NOT_GAMES])
 
 
 def games_by_id(client_id: str, client_secret: str, ids: list[int]) -> list[dict]:
     """The same shape as games_in_collection, for games picked by hand."""
-    return _collection_games(client_id, client_secret, f"id = ({','.join(str(int(i)) for i in ids)})") if ids else []
+    return _with_versions(client_id, client_secret, _games(client_id, client_secret, f"id = ({_ids(ids)})")) if ids else []
+
+
+def _name_key(name: str) -> tuple[str, ...]:
+    return tuple(sorted(w for w in re.findall(r"[a-z0-9]+", titles.search_fold(name).lower()) if w != "the"))
+
+
+def games_sold_as_dlc(client_id: str, client_secret: str, collection_id: int) -> list[tuple[int, str, dict | None]]:
+    """For a collection whose games are its DLC (Capcom Arcade Stadium): each
+    DLC's id, the game's name, and the original game, or None if no name fits.
+
+    The DLC's own page only says "Capcom Arcade Stadium: Captain Commando
+    (2021)", so the arcade game is found by the name after the colon.
+    """
+    dlc = _games(client_id, client_secret, f"parent_game = ({int(collection_id)}) & game_type = 1")
+    split = [(g["id"], re.split(r"\s*[:：]\s*", g["name"], maxsplit=1)) for g in dlc]
+    heads = Counter(parts[0] for _, parts in split if len(parts) == 2)
+    head, count = heads.most_common(1)[0] if heads else ("", 0)
+    if count < 3:
+        return []
+    names = {i: re.sub(r"^A\.K\.A\.?\s+", "", parts[1]) for i, parts in split if parts[0] == head and len(parts) == 2}
+    spelled = sorted({_quoted(x) for n in names.values() for x in (n, n.replace(" - ", ": "))})
+    either = " | ".join(f'name ~ "{n}"' for n in spelled)
+    token = get_token(client_id, client_secret)
+    resp = httpx.post(
+        f"{_IGDB_BASE}/alternative_names",
+        headers=_igdb_headers(client_id, token),
+        content=f"fields name, game; where {either}; limit 500;",
+        timeout=20,
+    )
+    resp.raise_for_status()
+    aliases = {(x["game"], _name_key(x["name"])) for x in resp.json() if x.get("game") and x.get("name")}
+    on_old = f"platforms = ({_ids(OLD_PLATFORMS)})"
+    by_alias = f" | id = ({_ids(sorted({i for i, _ in aliases}))})" if aliases else ""
+    fits: dict[tuple[str, ...], list[dict]] = {}
+    for g in _games(client_id, client_secret, f"{on_old} & ({either}{by_alias})"):
+        for key in {_name_key(g["name"]), *(k for i, k in aliases if i == g["id"])}:
+            fits.setdefault(key, []).append(g)
+    # Spelled some other way ("Rally 2011 Led Storm"): search, same words only.
+    for name in [n for n in names.values() if _name_key(n) not in fits][:12]:
+        time.sleep(0.26)  # IGDB allows four a second
+        same = [g for g in _games(client_id, client_secret, on_old, search=name) if _name_key(g["name"]) == _name_key(name)]
+        if same:
+            fits[_name_key(name)] = same
+
+    def original(name: str) -> dict | None:
+        found = fits.get(_name_key(name)) or []
+        arcade = [g for g in found if _ARCADE in first_release(g)[0]]
+        return min(arcade or found, key=lambda g: g["year"] or 9999, default=None)
+
+    chosen = {i: original(name) for i, name in names.items()}
+    _with_versions(client_id, client_secret, [g for g in chosen.values() if g])
+    return [(i, names[i], chosen[i]) for i in names]
+
+
+def save_new_games(db, games: "list[tuple[models.UserLibraryEntry, int]]", client_id: str, client_secret: str) -> None:
+    """Cover and details for many games at once: a collection can add 58."""
+    ids = [i for _, i in games]
+    found = {g["id"]: _details(g) for g in _fetch_details(client_id, client_secret, ids) if g.get("id")}
+    past = histories(client_id, client_secret, ids)
+    for entry, igdb_id in games:
+        details = found.get(igdb_id)
+        if not details:
+            continue
+        details["history"] = past.get(igdb_id)
+        if details["cover_url"]:
+            save_igdb_cover(db, entry, igdb_id, client_id, client_secret, url=details["cover_url"])
+        save_igdb_metadata(db, entry.release, igdb_id, client_id, client_secret, details=details)
 
 
 def ids_for_steam_apps(client_id: str, client_secret: str, app_ids: list[str]) -> dict[str, set[int]]:

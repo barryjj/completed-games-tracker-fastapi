@@ -4441,3 +4441,5 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-coll-warn { color: var(--cgt-yellow-ink); }
 .cgt-coll-heading { margin: 1rem 0 .35rem; font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--ctp-subtext); }
 .cgt-coll-open { padding: .05rem .5rem; text-transform: none; letter-spacing: 0; }
+/* Holds rows of the details grid until IGDB answers, without being a cell. */
+.cgt-release-lines { display: contents; }
