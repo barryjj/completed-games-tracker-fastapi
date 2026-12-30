@@ -43,7 +43,7 @@ FastAPI web app and ships with a Tauri desktop shell.
 
 ### Completions
 
-- Log a completion with a date (day, month or year precision), a playthrough count and notes.
+- Log a completion with a date (day, month or year precision), a playthrough count and notes, from the Completions page or a game's own pane.
   Repeat clears are a one-click "+1".
 - Browse by this year, last year, all time or a custom range, as a list or a cover grid.
 - **Save as image** stitches the covers of the completions on screen, a year or any other

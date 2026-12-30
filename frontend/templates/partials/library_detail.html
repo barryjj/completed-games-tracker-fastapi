@@ -570,6 +570,13 @@
              data-igdb-id="{{ game.igdb_id or '' }}"
              data-platform="{{ release.display_platform | e }}"
              data-label="{{ game.display_title | e }}">Edit game</a></li>
+      {# A collection never has completions: they're on the games in it. #}
+      {% if not game.is_collection %}
+      <li><a class="dropdown-item" href="#"
+             onclick="logCompletionFromDetail(this); return false;"
+             data-entry-id="{{ entry.id }}"
+             data-label="{{ game.display_title | e }} ({{ release.display_platform | e }})">Log Completion</a></li>
+      {% endif %}
       {% if game.is_collection and not game.is_dlc %}
       <li><a class="dropdown-item" href="#"
              onclick="cgtCollectionGames({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}'); return false;">Add games in this collection</a></li>

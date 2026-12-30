@@ -5242,9 +5242,10 @@ def test_editing_from_the_detail_pane_keeps_it_open():
     comp, comp_pane = read("completions.html"), read("partials/completion_detail.html")
     assert "closeCompletionDetailAndEdit" not in comp + comp_pane
     assert comp_pane.count('onclick="editCompletionFromDetail(this.dataset)') == 2
-    assert "completionFormSaved();" in comp
-    saved = comp[comp.index("function completionFormSaved(") :]
-    assert "'/completions/' + paneId + '/detail'" in saved[: saved.index("\n}\n")]
+    form = read("partials/_log_completion_modal.html")
+    assert "completionFormSaved();" in form and "'/completions/' + ds.completionId + '/detail'" in form
+    saved = form[form.index("function completionFormSaved(") :]
+    assert "htmx.ajax('GET', pane.url" in saved[: saved.index("\n}\n")]
 
     js = open("frontend/static/js/app.js").read()
     assert "addEventListener('show.bs.modal'" in js and "t.deactivate()" in js
@@ -5336,3 +5337,25 @@ def test_library_rows_hold_a_place_for_a_missing_picture(client, db_session):
     db_session.commit()
     rows = client.get("/library?view_mode=list", headers={"HX-Request": "true"}).text
     assert '<div class="cgt-list-row-thumb cgt-list-row-thumb--empty"></div>' in rows
+
+
+def test_completion_logged_from_a_games_pane(client, db_session):
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    game, box = _add_game(db_session, user, title="Contra"), _add_game(db_session, user, title="Contra Anniversary Collection")
+    box.release.game.is_collection = True
+    db_session.commit()
+    pane = client.get(f"/library/entries/{game.id}/detail").text
+    assert 'data-label="Contra (Steam)">Log Completion</a>' in pane
+    assert "Log Completion" not in client.get(f"/library/entries/{box.id}/detail").text
+    for page in ("/library", "/tools/match-review", "/completions"):
+        html = client.get(page).text
+        for popup in ("logCompletionModal", "editEntryModal", "addGameModal", "platform-suggestions"):
+            assert html.count(f'id="{popup}"') == 1, f"{popup} on {page}"
+    form = {"library_entry_id": game.id, "completed_at": "2026-12-29", "playthroughs": "2", "view_mode": "none"}
+    assert client.post("/completions/log", data=form).status_code == 204
+    done = db_session.query(models.Completion).one()
+    assert (done.library_entry_id, done.playthroughs) == (game.id, "2")
+    changed = client.post("/completions/log", data={**form, "playthroughs": "3", "completion_id": done.id})
+    assert changed.status_code == 204 and "HX-Retarget" not in changed.headers
+    assert "December 29, 2026" in client.get(f"/library/entries/{game.id}/detail").text

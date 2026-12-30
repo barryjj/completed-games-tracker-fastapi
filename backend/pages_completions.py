@@ -461,6 +461,8 @@ def log_completion(
         completion.notes = notes.strip() or None
         db.commit()
         db.refresh(completion)
+        if view_mode == "none":  # logged from a game's pane: there's no list to update
+            return Response(status_code=204)
         _vm = view_mode if view_mode in ("list", "grid_h", "grid_v") else "list"
         _tmpl = "partials/completion_card.html" if _vm in ("grid_h", "grid_v") else "partials/completion_row.html"
         response = templates.TemplateResponse(
@@ -487,6 +489,8 @@ def log_completion(
     sgdb.auto_fetch_grid(db, current_user, entry, orientation="h")
     sgdb.auto_fetch_grid(db, current_user, entry, orientation="v")
     db.refresh(entry)
+    if view_mode == "none":
+        return Response(status_code=204)
 
     view_mode = view_mode if view_mode in ("list", "grid_h", "grid_v") else "list"
     if view_mode in ("grid_h", "grid_v"):

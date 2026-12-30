@@ -1,0 +1,219 @@
+{# Log / edit a completion: one popup for every page a game's pane opens on.
+   On Completions (log_list) a save adds its row to the list. Elsewhere there's
+   no list, so nothing is swapped and the pane it came from is refreshed. #}
+{% from "partials/_date_field.html" import date_field %}
+<div class="modal fade" id="logCompletionModal" tabindex="-1" aria-labelledby="logCompletionModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="logCompletionModalLabel">Log a Completion</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form id="log-completion-form"
+            hx-post="/completions/log"
+            {% if log_list | default(false) %}hx-target="#completions-tbody" hx-swap="afterbegin"{% else %}hx-swap="none"{% endif %}
+            hx-on::after-request="if(event.detail.successful && event.detail.elt === this) { completionFormSaved(); }">
+        <input type="hidden" name="completion_id" id="edit-completion-id" value="">
+        <input type="hidden" name="view_mode" value="{{ view_mode if log_list | default(false) else 'none' }}" id="log-comp-view-mode">
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label">Game</label>
+            <input
+              type="text"
+              class="form-control"
+              id="game-search-input"
+              placeholder="Search your library…"
+              autocomplete="off"
+              hx-get="/completions/games/search"
+              hx-trigger="input changed delay:300ms"
+              hx-target="#game-search-results"
+              hx-sync="this:abort"
+              hx-include="#include-hidden-games"
+              oninput="document.getElementById('game-search-results').innerHTML=''"
+              name="q"
+            >
+            <div class="form-check mt-1">
+              <input class="form-check-input" type="checkbox" id="include-hidden-games" name="include_hidden" value="1"
+                onchange="htmx.trigger('#game-search-input', 'input')">
+              <label class="form-check-label small text-secondary" for="include-hidden-games">Include hidden entries</label>
+            </div>
+            <input type="hidden" name="library_entry_id" id="library-entry-id">
+            <div id="game-search-results" class="mt-1"></div>
+          </div>
+          <div id="completion-nudge" class="d-none rounded p-2 mb-3"
+               style="border-left: 3px solid var(--ctp-yellow); background: var(--ctp-surface0);">
+            <div class="small mb-2" style="color: var(--ctp-yellow);">
+              You recently completed this game on <span id="completion-nudge-date"></span>.
+            </div>
+            <div class="small text-secondary mb-2">
+              Submitting will log a separate completion record.
+            </div>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-sm btn-surface" id="nudge-edit-btn">Edit existing</button>
+              <button type="button" class="btn btn-sm btn-surface" id="nudge-increment-btn">+1 Clear</button>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="completed-at-input-text">Date Completed</label>
+            {{ date_field("completed_at", today | default(""), id="completed-at-input", required=True) }}
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Clears</label>
+            <input type="text" class="form-control" name="playthroughs" id="playthroughs-input" value="1" placeholder="1, 1+, 2…">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Notes</label>
+            <textarea class="form-control" name="notes" id="notes-input" rows="3"
+                      placeholder="Platinum, 100%, co-op with Tommy…"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-surface" data-bs-dismiss="modal" onclick="resetCompletionForm()">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="log-completion-btn" disabled>Log Completion</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+var _logCompletionModal = null;
+
+// Opened from a detail pane, the modal sits over it. The pane stays open, and a
+// save refreshes it: `url` is what it shows, `target` the element it's in.
+var _completionFormPane = null;
+
+function editCompletionFromDetail(ds) {
+  editCompletion(ds);
+  _completionFormPane = { url: '/completions/' + ds.completionId + '/detail', target: '#completion-detail-content' };
+}
+
+// The library pane's More > Log Completion.
+function logCompletionFromDetail(link) {
+  var ds = link.dataset;
+  openLogCompletionModal();
+  selectCompletionGame(ds.entryId, ds.label);
+  var body = link.closest('.offcanvas').querySelector('[id$="detail-content"]');
+  _completionFormPane = { url: '/library/entries/' + ds.entryId + '/detail', target: '#' + body.id };
+}
+
+function completionFormSaved() {
+  var pane = _completionFormPane;
+  resetCompletionForm();
+  _logCompletionModal.hide();
+  var body = pane && document.querySelector(pane.target);
+  if (body && body.closest('.offcanvas').classList.contains('show')) {
+    htmx.ajax('GET', pane.url, { target: pane.target, swap: 'innerHTML' });
+  }
+}
+
+// Cancel (or any close) lets go of the pane, so a later save from a row or the
+// page's own button isn't mistaken for one of its.
+document.getElementById('logCompletionModal').addEventListener('hidden.bs.modal', function() {
+  _completionFormPane = null;
+});
+
+function openLogCompletionModal() {
+  if (!_logCompletionModal) {
+    _logCompletionModal = new bootstrap.Modal(document.getElementById('logCompletionModal'));
+  }
+  resetCompletionForm();
+  _logCompletionModal.show();
+}
+
+var _nudgeCompletionId = null;
+var _nudgeCompletionData = null;
+
+function selectCompletionGame(id, label) {
+  document.getElementById('library-entry-id').value = id;
+  document.getElementById('game-search-input').value = label;
+  document.getElementById('game-search-results').innerHTML = '';
+  document.getElementById('log-completion-btn').disabled = false;
+  _checkExistingCompletion(id);
+}
+
+function _checkExistingCompletion(entryId) {
+  var nudge = document.getElementById('completion-nudge');
+  nudge.classList.add('d-none');
+  _nudgeCompletionId = null;
+  // Skip nudge when editing an existing completion.
+  if (document.getElementById('edit-completion-id').value) return;
+  fetch('/completions/check-existing?library_entry_id=' + entryId)
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (!data.exists) return;
+      _nudgeCompletionId = data.id;
+      _nudgeCompletionData = data;
+      var d = new Date(data.completed_at + 'T00:00:00');
+      var dateStr = d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+      document.getElementById('completion-nudge-date').textContent = dateStr;
+      nudge.classList.remove('d-none');
+    });
+}
+
+document.getElementById('nudge-edit-btn').addEventListener('click', function() {
+  if (!_nudgeCompletionData) return;
+  editCompletion({
+    completionId: String(_nudgeCompletionData.id),
+    entryId: document.getElementById('library-entry-id').value,
+    label: document.getElementById('game-search-input').value,
+    date: _nudgeCompletionData.completed_at,
+    playthroughs: _nudgeCompletionData.playthroughs,
+    notes: _nudgeCompletionData.notes,
+  });
+});
+
+document.getElementById('nudge-increment-btn').addEventListener('click', function() {
+  if (!_nudgeCompletionId) return;
+  var form = new FormData();
+  form.append('view_mode', document.getElementById('log-comp-view-mode').value);
+  fetch('/completions/' + _nudgeCompletionId + '/increment', { method: 'POST', body: form })
+    .then(function(r) { return r.text(); })
+    .then(function(html) {
+      var target = document.getElementById('completion-' + _nudgeCompletionId);
+      if (target) {
+        var tmp = document.createElement('div');
+        tmp.innerHTML = html;
+        var newEl = tmp.firstElementChild;
+        if (newEl) target.replaceWith(newEl);
+        // Re-init HTMX on the new element.
+        htmx.process(document.getElementById('completion-' + _nudgeCompletionId) || newEl);
+      }
+      completionFormSaved();
+    });
+});
+
+
+function editCompletion(ds) {
+  document.getElementById('edit-completion-id').value = ds.completionId;
+  document.getElementById('library-entry-id').value = ds.entryId;
+  document.getElementById('game-search-input').value = ds.label;
+  cgtDate.set('completed-at-input', ds.date);
+  document.getElementById('playthroughs-input').value = ds.playthroughs;
+  document.getElementById('notes-input').value = ds.notes;
+  document.getElementById('game-search-results').innerHTML = '';
+  document.getElementById('log-completion-btn').disabled = false;
+  document.getElementById('log-completion-btn').textContent = 'Update Completion';
+  document.getElementById('logCompletionModalLabel').textContent = 'Edit Completion';
+  if (!_logCompletionModal) {
+    _logCompletionModal = new bootstrap.Modal(document.getElementById('logCompletionModal'));
+  }
+  _logCompletionModal.show();
+}
+
+function resetCompletionForm() {
+  document.getElementById('edit-completion-id').value = '';
+  document.getElementById('library-entry-id').value = '';
+  document.getElementById('game-search-input').value = '';
+  cgtDate.set('completed-at-input', cgtDate.todayIso());  // not the render's date: the page may be days old
+  document.getElementById('playthroughs-input').value = '1';
+  document.getElementById('notes-input').value = '';
+  document.getElementById('game-search-results').innerHTML = '';
+  document.getElementById('log-completion-btn').disabled = true;
+  document.getElementById('log-completion-btn').textContent = 'Log Completion';
+  document.getElementById('logCompletionModalLabel').textContent = 'Log a Completion';
+  document.getElementById('completion-nudge').classList.add('d-none');
+  _nudgeCompletionId = null;
+  _nudgeCompletionData = null;
+}
+</script>
