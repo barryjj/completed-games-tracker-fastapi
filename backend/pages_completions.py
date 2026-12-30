@@ -27,11 +27,11 @@ from .pages_common import (
     _extract_igdb_meta,
     _extract_steam_meta,
     _get_all_platforms,
-    _grid_cover_source,
     _needs_metadata_refresh,
     _release_lines,
     _resolve_view_mode,
     _short_date,
+    _shown_cover_source,
     get_web_user,
     remembered_filters,
     templates,
@@ -264,7 +264,7 @@ def _mosaic_request(
         # Only horizontal covers borrow the base game's, as in the grid.
         mosaic.Cover(
             e.release.game.display_title,
-            tuple(u for u in (_grid_cover_source(e, view), e._fallback_h if shape == "h" else None) if u),
+            tuple(u for u in (_shown_cover_source(e, view), e._fallback_h if shape == "h" else None) if u),
         )
         for e in entries
     ]

@@ -10,7 +10,7 @@
      style="display: none;"></div>
 {% endif %}
 {% if fresh_open and current_user and current_user.steamgriddb_api_key %}
-{% if not hero_url and not fallback_hero_url %}
+{% if find_hero %}
 <div hx-post="/library/entries/{{ entry.id }}/auto-fetch-hero"
      hx-trigger="load delay:1000ms"
      hx-swap="none"
@@ -56,7 +56,8 @@
          {% if fresh_open %}data-cgt-logo-reload-url="/library/entries/{{ entry.id }}/hero-block"
          data-cgt-logo-reload-target="#detail-hero-{{ entry.id }}"{% endif %}
          onerror="this.style.display='none'; cgtHeroBlockCheck(this); {% if fresh_open %}cgtAutoFetchLogo(this, {{ entry.id }});{% endif %}">
-    {% elif fresh_open and current_user and current_user.steamgriddb_api_key and not logo_url %}
+    {% endif %}
+    {% if fresh_open and current_user and current_user.steamgriddb_api_key and find_logo and entry.logo_position != 'hidden' %}
     <div hx-post="/library/entries/{{ entry.id }}/auto-fetch-logo"
          hx-trigger="load delay:800ms"
          hx-swap="none"

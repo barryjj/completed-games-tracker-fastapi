@@ -458,9 +458,11 @@ image class's `--empty` version stands in when there's no picture, and `cgtRowTh
 swaps it in when one won't load. Importing games looks for each new one's wide cover, hero and logo
 on SteamGridDB, one at a time, and fills in its row; the tall cover is IGDB's.
 
-**A game in a collection never borrows the collection's art**, DLC or not. It's looked up
-on SteamGridDB as the game it is, by name and year. Only plain DLC falls back to its base
-game's art: Steam gives DLC a wide cover and usually nothing else.
+**A game in a collection uses its own art**, DLC or not, looked up on SteamGridDB as the
+game it is, by name and year. The collection's art only stands in when nothing is found: it's
+never saved on the game, never stops the lookup, and its logo only comes with its hero. In
+templates, `shown_cover_url` is what to draw and `grid_cover_url` is the game's own. Plain DLC
+falls back to its base game's art: Steam gives DLC a wide cover and usually nothing else.
 
 **Games sold as DLC** (SEGA Mega Drive, Capcom Arcade Stadium, Halo: MCC): the DLC
 is itself put in the collection. It stays a DLC, keeps its completions, and shows

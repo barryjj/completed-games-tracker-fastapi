@@ -7,7 +7,7 @@
            onclick="event.stopPropagation(); cgtBulkSync();">
     {# Dedicated thumbnail column — keeps the title cell from wrapping around
        the image. An empty picture keeps the row's height without one. #}
-    {% set _thumb = entry | grid_cover_url('grid_h') %}
+    {% set _thumb = entry | shown_cover_url('grid_h') %}
     {% if _thumb %}<img class="cgt-list-row-thumb" src="{{ _thumb }}" alt="" loading="lazy"
                        data-fallback="{{ entry._fallback_h or '' }}"
                        onerror="cgtCoverFallback(this)">

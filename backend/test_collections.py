@@ -991,16 +991,22 @@ def test_games_in_a_collection_use_their_own_art(client, db_session, monkeypatch
     box.members.extend([strider, bloodlines])
     db_session.commit()
 
-    def borrows(entry):
+    def shows(entry):
         rows = client.get("/library?view_mode=list&type=all", headers={"HX-Request": "true"}).text
         row = re.search(rf'<tr id="library-entry-{entry.id}".*?</tr>', rows, re.S)
         pane = client.get(f"/library/entries/{entry.id}/detail?fresh_open=true").text
         head = pane[: pane.index("cgt-detail-title")]
-        return "of-the-box" in head or "1515950/logo.png" in head, "auto-fetch-hero" in pane, bool(row and "of-the-box" in row[0])
+        return {
+            "hero": bool(re.search(r'src="[^"]*/hero-of-the-box', head)),
+            "logo": "1515950/logo.png" in head,
+            "row": bool(row and "cover_h-of-the-box" in row[0]),
+            "looks": ("auto-fetch-hero" in pane, "auto-fetch-logo" in pane, "auto-fetch-grid?orientation=h" in pane),
+        }
 
-    assert borrows(strider)[:2] == borrows(bloodlines)[:2] == (False, True), "nothing borrowed, so it's looked up"
-    assert not borrows(bloodlines)[2]
-    assert borrows(pack)[:2] == (True, False), "plain DLC still has its base game's"
+    borrowed = {"hero": True, "logo": True, "row": True, "looks": (True, True, True)}
+    assert shows(strider) == shows(bloodlines) == borrowed, "the collection's art stands in, and their own is still looked for"
+    plain = shows(pack)
+    assert plain["hero"] and plain["looks"][0] is False, "plain DLC has its base game's and doesn't look"
 
     asked = []
 
@@ -1015,3 +1021,6 @@ def test_games_in_a_collection_use_their_own_art(client, db_session, monkeypatch
     assert "1556710" not in asked, "that app is a piece of the collection"
     sgdb.auto_fetch_hero(db_session, user, pack)
     assert "1556799" in asked
+    now = shows(strider)
+    assert not now["hero"] and not now["logo"], "its own hero never has the collection's logo on it"
+    assert now["looks"][:2] == (False, True)

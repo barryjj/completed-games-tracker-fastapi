@@ -87,6 +87,17 @@ def _grid_cover_source(entry, orientation: str) -> str | None:
 templates.env.filters["grid_cover_url"] = _grid_cover_url
 
 
+def _shown_cover_source(entry, orientation: str) -> str | None:
+    """An entry's own cover or, when a game in a collection has none, its
+    collection's. For showing only: what decides whether to look for a cover
+    asks for the entry's own (`grid_cover_url`)."""
+    own = _grid_cover_source(entry, orientation)
+    return own or (_grid_cover_source(entry.collections[0], orientation) if entry.collections else None)
+
+
+templates.env.filters["shown_cover_url"] = lambda entry, orientation: artcache.serve(_shown_cover_source(entry, orientation))
+
+
 def _playtime_human(minutes) -> str:
     """Convert an integer playtime in minutes to a Steam-style readable string.
 
@@ -565,9 +576,10 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
       2. Valid GameArtwork for this release — native sources (steam/psn) first
 
     For DLC, the parent's hero/logo are the right fallback default since Steam
-    rarely issues distinct art for DLC appids. A game in a collection borrows
-    nothing, DLC or not: it has art of its own to look up, and the collection's
-    would hide that it's missing.
+    rarely issues distinct art for DLC appids. A game in a collection, DLC or
+    not, borrows the collection's only until its own is found: `find_hero` and
+    `find_logo` say to look. The logo comes only with the hero, so a game's own
+    hero never has the collection's name on it.
     """
     parent_release = None
     parent_game = None
@@ -592,11 +604,11 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
         parent_game = parent_release.game
         parent_entry_id = entry.collections[0].id
 
-    lends_art = None if entry.collections else parent_release
+    collection = entry.collections[0] if entry.collections else None
 
-    def _user_art_url(art_type: str) -> str | None:
+    def _user_art_url(art_type: str, owner=entry) -> str | None:
         """First UserArtwork URL for this entry matching art_type."""
-        for ua in entry.user_artwork:
+        for ua in owner.user_artwork if owner else ():
             if ua.artwork_type == art_type and ua.url:
                 return ua.url
         return None
@@ -632,15 +644,19 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
 
     # Header (460x215): UserArtwork pick > valid GameArtwork(cover_h)
     header_url = _user_art_url("cover_h") or _art_url(release, "cover_h")
-    fallback_header_url = _art_url(lends_art, "cover_h")
+    fallback_header_url = _user_art_url("cover_h", collection) or _art_url(parent_release, "cover_h")
 
     # Hero (~1920x620): UserArtwork pick > valid GameArtwork(hero)
     hero_url = _user_art_url("hero") or _art_url(release, "hero")
-    fallback_hero_url = _art_url(lends_art, "hero")
+    fallback_hero_url = _user_art_url("hero", collection) or _art_url(parent_release, "hero")
 
-    # Logo (transparent PNG): UserArtwork pick > Steam CDN constructed URL
-    logo_url = _user_art_url("logo") or _steam_logo_url(release)
-    fallback_logo_url = _steam_logo_url(lends_art)
+    # Logo (transparent PNG): UserArtwork pick > Steam CDN constructed URL. A DLC
+    # that's a game in a collection is a piece of the collection to Steam, with
+    # no logo there.
+    logo_url = _user_art_url("logo") or (None if collection and game.is_dlc else _steam_logo_url(release))
+    fallback_logo_url = _user_art_url("logo", collection) or _steam_logo_url(parent_release)
+    if collection and hero_url:
+        fallback_logo_url = None
 
     # Compute a "subtitle" for DLC display_title — what's left after stripping
     # Parent appid — shown alongside the parent name in the parent row of
@@ -678,6 +694,8 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
         "fallback_hero_url": serve(fallback_hero_url),
         "logo_url": serve(logo_url),
         "fallback_logo_url": serve(fallback_logo_url),
+        "find_hero": not hero_url and bool(collection or not fallback_hero_url),
+        "find_logo": not logo_url and bool(collection or not fallback_logo_url),
         "parent_game": parent_game,
         "parent_entry_id": parent_entry_id,
         "parent_appid": parent_appid,
@@ -885,7 +903,8 @@ def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
     library. Requires current_user to look up the library entry — omit (or
     pass None) for callers where the user isn't available (completions pane).
 
-    A game in a collection has a label the same way, but borrows no art.
+    A game in a collection has a label the same way; its cover comes from
+    `shown_cover_url`.
 
     One batched query per data type — avoids N+1 across long lists."""
     _load_collections(db, entries)
