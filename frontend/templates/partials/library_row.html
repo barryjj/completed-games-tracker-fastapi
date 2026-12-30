@@ -6,14 +6,15 @@
            data-source="{{ entry.release.source }}"
            onclick="event.stopPropagation(); cgtBulkSync();">
     {# Dedicated thumbnail column — keeps the title cell from wrapping around
-       a 64px image. Empty cell for manual entries without artwork. #}
-    {% set _thumb = entry | grid_cover_url('grid_h') %}
+       the image. An empty picture keeps the row's height without one. #}
+    {% set _thumb = entry | shown_cover_url('grid_h') %}
     {% if _thumb %}<img class="cgt-list-row-thumb" src="{{ _thumb }}" alt="" loading="lazy"
                        data-fallback="{{ entry._fallback_h or '' }}"
-                       onerror="cgtCoverFallback(this)">{% endif %}
+                       onerror="cgtCoverFallback(this)">
+    {% else %}<div class="cgt-list-row-thumb cgt-list-row-thumb--empty"></div>{% endif %}
   </td>
   <td>
-    {{ entry.release.game.display_title }}
+    {{ entry.release.game.display_title }}{% if entry | same_name %} <small class="text-secondary ms-1">{{ entry | same_name }}</small>{% endif %}
     {% if entry.is_hidden %}<span class="tag-badge tag-in-collection ms-1">Hidden</span>{% endif %}
   </td>
   <td><span class="tag-badge {{ entry.release.platform_tag_class }}">{{ entry.release.display_platform }}</span></td>
@@ -22,7 +23,8 @@
       <span class="tag-badge tag-dlc">DLC</span>
     {% elif entry.release.game.is_collection %}
       <span class="tag-badge tag-collection">Collection</span>
-    {% elif entry.release.game.parent_id %}
+    {% endif %}
+    {% if entry.collections %}
       <span class="tag-badge tag-in-collection">In collection</span>
     {% endif %}
   </td>
@@ -36,7 +38,7 @@
         data-display-name="{{ (entry.release.game.display_name or '') | e }}"
         data-is-dlc="{{ 'true' if entry.release.game.is_dlc else 'false' }}"
         data-is-collection="{{ 'true' if entry.release.game.is_collection else 'false' }}"
-        data-is-part-of-collection="{{ 'true' if (entry.release.game.parent_id and not entry.release.game.is_dlc) else 'false' }}"
+        data-is-part-of-collection="{{ 'true' if entry.collections else 'false' }}"
         data-parent-id="{{ entry.release.game.parent_id or '' }}"
         data-parent-release-id="{{ entry._parent_release_id | default('') }}"
         data-parent-label="{{ entry._parent_label | default('') | e }}"

@@ -17,6 +17,7 @@ from . import achievements, match_review, models
 from .models import get_db
 from .pages_common import (
     _base_ctx,
+    _get_all_platforms,
     _library_detail_context,
     _resolve_view_mode,
     get_web_user,
@@ -905,6 +906,7 @@ def match_review_page(
         name="match_review.html",
         context={
             "current_user": current_user,
+            "platforms": _get_all_platforms(db),  # suggestions in the pane's Edit game
             "groups": shown,
             "tab": tab,
             "tabs": [(key, label, counts[key]) for key, label in MATCH_TABS],

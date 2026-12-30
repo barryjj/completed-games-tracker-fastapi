@@ -1453,16 +1453,16 @@ def _import_one(db: Session, user: models.User, item: dict, platform_id: int, re
 
     if release is None:
         cleaned = titles._clean_title(title)
-        # By IGDB id first, when the item carries one. games.igdb_id is UNIQUE,
-        # and the title lookup below joins through the user's library entries
-        # -- which the entry created a moment ago for the OTHER platform has not
-        # reached yet. So confirming PS4 and PS5 together with an accepted
-        # proposal made a second Game for the same id and died on the
-        # constraint. Any cross-play confirm with a proposal could hit this;
+        # By IGDB id first, when the item carries one. The title lookup below
+        # joins through the user's library entries -- which the entry created a
+        # moment ago for the OTHER platform has not reached yet. So confirming
+        # PS4 and PS5 together with an accepted proposal made a second Game for
+        # the same id. Any cross-play confirm with a proposal could hit this;
         # one row per game (#212) made it the common case.
         existing_game = None
         if item.get("igdbId"):
-            existing_game = db.query(models.Game).filter(models.Game.igdb_id == item["igdbId"]).first()
+            same = db.query(models.Game).filter(models.Game.igdb_id == item["igdbId"])
+            existing_game = same.order_by(models.Game.is_dlc, models.Game.id).first()
         if existing_game is None:
             existing_game = (
                 db.query(models.Game)

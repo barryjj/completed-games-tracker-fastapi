@@ -1,0 +1,32 @@
+{# Body and footer of "Import games from IGDB" (see _collection_modal.html). #}
+<div class="modal-body"{% if played_on %} data-played-on="{{ played_on }}"{% endif %}>
+  <div class="fw-semibold">{{ entry.title }}</div>
+  <small class="text-secondary d-block">{{ summary }}</small>
+  {% if dlc %}<small class="text-secondary d-block">You own {{ "it" if dlc == 1 else "these" }} as DLC. {{ "It goes" if dlc == 1 else "They go" }} in the collection as {{ "a game" if dlc == 1 else "games" }}, and nothing is copied.</small>{% endif %}
+  {% if new %}<small class="text-secondary d-block">{{ "The rest are" if dlc else "New games are" }} added to your library on <span class="tag-badge {{ entry.release.platform_tag_class }}">{{ entry.release.display_platform }}</span></small>{% endif %}
+  <div id="collection-rows" class="mt-2">{% include "partials/_collection_rows.html" %}</div>
+  <h6 class="cgt-coll-heading">Something missing?</h6>
+  <input type="search" class="form-control form-control-sm" id="collection-search" placeholder="Search your library and IGDB…" autocomplete="off"
+         name="q" hx-get="/library/entries/{{ entry.id }}/collection-games/search" hx-trigger="input changed delay:350ms"
+         hx-target="#collection-search-results" hx-sync="this:replace">
+  <div id="collection-search-results" class="mt-1"></div>
+  {% if members %}
+  <h6 class="cgt-coll-heading">Already in it</h6>
+  {% for m in members %}
+  {% set cover = m | grid_cover_url('grid_v') %}
+  <div class="cgt-coll-row">
+    {% if cover %}<img class="cgt-coll-cover" src="{{ cover }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+    {% else %}<span class="cgt-coll-cover"></span>{% endif %}
+    <div class="cgt-coll-name">
+      <div>{{ m.title }}{% if m | same_name %} <small class="text-secondary ms-1">{{ m | same_name }}</small>{% endif %}</div>
+    </div>
+    <span class="tag-badge {{ m.release.platform_tag_class }}">{{ m.release.display_platform }}</span>
+  </div>
+  {% endfor %}
+  {% endif %}
+</div>
+<div class="modal-footer">
+  <small class="text-secondary me-auto" id="collection-note" aria-live="polite"></small>
+  <button type="button" class="btn btn-surface btn-sm" data-bs-dismiss="modal">Cancel</button>
+  <button type="button" class="btn btn-primary btn-sm" id="collection-add"></button>
+</div>

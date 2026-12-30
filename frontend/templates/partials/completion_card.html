@@ -10,12 +10,12 @@
    distinct from the base game. Horizontal still uses parent fallback (Steam
    reliably hosts header.jpg). #}
 {% set _entry = completion.library_entry %}
-{% set cover_url = _entry | grid_cover_url(view_mode) %}
+{% set cover_url = _entry | shown_cover_url(view_mode) %}
 <div class="cgt-library-card completion-row-clickable
             {% if not cover_url %}cgt-library-card--no-art{% endif %}"
      id="completion-{{ completion.id }}"
      data-completion-id="{{ completion.id }}"
-     title="{{ _entry.release.game.display_title | e }} — {{ completion | completion_date }}">
+     title="{{ _entry.release.game.display_title | e }}{% if _entry | same_name %}, {{ _entry | same_name }}{% endif %} — {{ completion | completion_date }}">
   {% if cover_url %}
   {% set _fallback = _entry._fallback_h if view_mode == 'grid_h' else '' %}
   <div class="cgt-library-card__cover">

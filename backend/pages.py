@@ -4,7 +4,8 @@ Shared infrastructure (templates, filters, context/visual helpers) lives in
 `pages_common`; match-review routes live in `pages_match_review`; historical-import
 routes live in `pages_import`; completions routes live in `pages_completions`;
 account/settings routes live in `pages_account`; library routes live in
-`pages_library`; the hidden-games review lives in `pages_hidden`. What remains here is auth, the home/tools dashboards, and the
+`pages_library`; adding the games in a collection in `pages_collections`; the
+hidden-games review lives in `pages_hidden`. What remains here is auth, the home/tools dashboards, and the
 per-entry logo-position routes.
 """
 

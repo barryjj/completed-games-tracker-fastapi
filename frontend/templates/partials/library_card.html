@@ -11,13 +11,13 @@
        and is loading (:not(:only-child)). If the cover errors and removes
        itself, the placeholder becomes :only-child and shows automatically.
    Click anywhere → detail pane via the delegated handler in library.html. #}
-{% set cover_url = entry | grid_cover_url(view_mode) %}
+{% set cover_url = entry | shown_cover_url(view_mode) %}
 <div class="cgt-library-card library-row-clickable
             {% if not cover_url %}cgt-library-card--no-art{% endif %}
             {% if entry.is_hidden %}cgt-library-card--hidden{% endif %}"
      id="library-entry-{{ entry.id }}"
      data-entry-id="{{ entry.id }}"
-     title="{{ entry.release.game.display_title | e }} ({{ entry.release.display_platform }})">
+     title="{{ entry.release.game.display_title | e }} ({{ entry.release.display_platform }}){% if entry | same_name %}, {{ entry | same_name }}{% endif %}">
   {% if cover_url %}
   {# Vertical orientation: no parent fallback. Steam often 404s a DLC's
      library_600x900 — falling back to the parent's portrait makes the DLC

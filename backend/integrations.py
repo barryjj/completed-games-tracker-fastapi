@@ -1588,8 +1588,8 @@ def steamgriddb_search(
         sgdb_game = None
         # Steam appid lookup only when no custom query is supplied — a custom
         # query implies the user wants to search by title, not by appid.
-        if not query and release.source == "steam" and release.external_id:
-            sgdb_game = sgdb.lookup_by_steam_appid(current_user.steamgriddb_api_key, release.external_id)
+        if not query and (appid := sgdb.steam_appid(entry)):
+            sgdb_game = sgdb.lookup_by_steam_appid(current_user.steamgriddb_api_key, appid)
         if sgdb_game:
             candidates = sgdb.fetch_images_for_game(current_user.steamgriddb_api_key, sgdb_game["id"], image_type, page=page)
         else:
@@ -1597,7 +1597,8 @@ def steamgriddb_search(
             # Plus" typed by hand IS found -- and has no horizontal covers, so
             # this said "no candidates for this image type" and stopped, one
             # rung above the six that "Ninja Gaiden Sigma" has.
-            sgdb_game, candidates = sgdb.find_game_art(current_user.steamgriddb_api_key, search_term, image_type, page=page)
+            year = None if query else sgdb.first_year(entry)
+            sgdb_game, candidates = sgdb.find_game_art(current_user.steamgriddb_api_key, search_term, image_type, page=page, year=year)
     except Exception as e:
         _logger.warning("SteamGridDB search failed: %s", e)
         return templates.TemplateResponse(

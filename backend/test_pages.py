@@ -3872,14 +3872,16 @@ def test_borderless_needs_no_reapply_after_a_swap():
     assert "applyBorderless" not in block, "nothing wipes it now; the re-apply is dead code"
 
 
-def _make_synced_entry(db, user_id, title, platform="Steam", source="steam", parent_id=None):
-    g = models.Game(title=title, display_name=title, parent_id=parent_id)
+def _make_synced_entry(db, user_id, title, platform="Steam", source="steam", collection=None):
+    g = models.Game(title=title, display_name=title)
     db.add(g)
     db.flush()
     rel = models.GameRelease(game_id=g.id, source=source, platform=platform, external_id=f"ext-{g.id}")
     db.add(rel)
     db.flush()
-    e = models.UserLibraryEntry(user_id=user_id, release_id=rel.id, import_source=f"{source}_import")
+    e = models.UserLibraryEntry(
+        user_id=user_id, release_id=rel.id, import_source=f"{source}_import", collections=[collection] if collection else []
+    )
     db.add(e)
     db.flush()
     return e
@@ -3892,20 +3894,20 @@ def test_collection_member_does_not_match_the_standalone_release(client, db_sess
     The scanner offered to merge them — but they are different copies, and
     merging destroys the distinction the manual entry exists to record.
 
-    The veto is one-directional: collection-member manual vs parentless synced.
-    A synced game under the SAME parent still matches normally.
+    The veto is one-directional: collection-member manual vs a synced game outside it.
+    A synced game in the SAME collection still matches normally.
     """
     from backend import match_review, models
 
     token = _signup_and_login(client)
     user = db_session.query(models.User).filter_by(api_token=token).first()
 
-    collection = models.Game(title="Devil May Cry HD Collection", display_name="Devil May Cry HD Collection", is_collection=True)
-    db_session.add(collection)
+    collection = _make_synced_entry(db_session, user.id, "Devil May Cry HD Collection")
+    collection.release.game.is_collection = True
     db_session.flush()
 
-    manual = _make_named_entry(db_session, user.id, "Devil May Cry 3: Dante's Awakening - Special Edition")
-    manual.release.game.parent_id = collection.id
+    manual = _make_named_entry(db_session, user.id, "Devil May Cry 3: Special Edition")
+    manual.collections = [collection]
     _make_synced_entry(db_session, user.id, "Devil May Cry 3: Special Edition")
     db_session.commit()
 
@@ -3923,13 +3925,13 @@ def test_collection_member_still_matches_within_its_own_collection(client, db_se
     token = _signup_and_login(client)
     user = db_session.query(models.User).filter_by(api_token=token).first()
 
-    collection = models.Game(title="Some HD Collection", display_name="Some HD Collection", is_collection=True)
-    db_session.add(collection)
+    collection = _make_synced_entry(db_session, user.id, "Some HD Collection")
+    collection.release.game.is_collection = True
     db_session.flush()
 
     manual = _make_named_entry(db_session, user.id, "Bundled Game Special Edition")
-    manual.release.game.parent_id = collection.id
-    _make_synced_entry(db_session, user.id, "Bundled Game Special Edition", parent_id=collection.id)
+    manual.collections = [collection]
+    _make_synced_entry(db_session, user.id, "Bundled Game Special Edition", collection=collection)
     db_session.commit()
 
     match_review.scan_for_matches(db_session, user)
@@ -5228,9 +5230,9 @@ def test_editing_from_the_detail_pane_keeps_it_open():
     def read(name):
         return open(src + "/" + name).read()
 
-    lib, lib_pane = read("library.html"), read("partials/library_detail.html")
+    lib, lib_pane = read("partials/_edit_entry_modal.html"), read("partials/library_detail.html")
     assert "closeDetailAndEdit" not in lib + lib_pane
-    assert 'onclick="editFromDetail(this.dataset)' in lib_pane
+    assert 'onclick="editFromDetail(this)' in lib_pane
     edit = lib[lib.index("function editFromDetail(") :]
     assert ".hide()" not in edit[: edit.index("}")], "the pane must not be closed for the edit"
     save = lib[lib.index("fetch('/library/entries/' + _editEntryId") :]
@@ -5240,9 +5242,10 @@ def test_editing_from_the_detail_pane_keeps_it_open():
     comp, comp_pane = read("completions.html"), read("partials/completion_detail.html")
     assert "closeCompletionDetailAndEdit" not in comp + comp_pane
     assert comp_pane.count('onclick="editCompletionFromDetail(this.dataset)') == 2
-    assert "completionFormSaved();" in comp
-    saved = comp[comp.index("function completionFormSaved(") :]
-    assert "'/completions/' + paneId + '/detail'" in saved[: saved.index("\n}\n")]
+    form = read("partials/_log_completion_modal.html")
+    assert "completionFormSaved();" in form and "'/completions/' + ds.completionId + '/detail'" in form
+    saved = form[form.index("function completionFormSaved(") :]
+    assert "htmx.ajax('GET', pane.url" in saved[: saved.index("\n}\n")]
 
     js = open("frontend/static/js/app.js").read()
     assert "addEventListener('show.bs.modal'" in js and "t.deactivate()" in js
@@ -5297,3 +5300,62 @@ def test_grid_script_knows_the_remembered_view(client, page):
     _signup_and_login(client)
     client.cookies.set(f"cgt-{page}-view-mode", "grid_h")
     assert 'var viewMode = "grid_h";' in client.get(f"/{page}").text
+
+
+def test_artwork_actions_have_their_own_menu(client, db_session):
+    """Both panes: Find and Reset are under Artwork, which is left out when it would be empty."""
+    _signup_and_login(client)
+    user = db_session.query(models.User).first()
+    entry = _add_game(db_session, user)
+    done = models.Completion(user_id=user.id, library_entry_id=entry.id, completed_at=datetime.date(2024, 1, 1))
+    db_session.add(done)
+    db_session.commit()
+    panes = (f"/library/entries/{entry.id}/detail", f"/completions/{done.id}/detail")
+
+    def artwork_menu(url):
+        found = re.search(r"</span>Artwork</a>\s*<ul[^>]*>(.*?)</ul>", client.get(url, headers={"HX-Request": "true"}).text, re.S)
+        return re.findall(r"(?:Find|Reset) [a-z ]+[a-z]", found[1]) if found else None
+
+    assert [artwork_menu(url) for url in panes] == [None, None]
+
+    db_session.add(
+        models.UserArtwork(user_id=user.id, entry_id=entry.id, artwork_type="logo", source="sgdb", url="https://example.com/l.png")
+    )
+    db_session.commit()
+    assert [artwork_menu(url) for url in panes] == [["Reset logo"]] * 2, "still there without a SteamGridDB key"
+
+    user.steamgriddb_api_key = "key"
+    db_session.commit()
+    find = ["Find vertical cover", "Find horizontal cover", "Find hero image", "Find logo"]
+    assert [artwork_menu(url) for url in panes] == [[*find, "Reset logo"]] * 2
+
+
+def test_library_rows_hold_a_place_for_a_missing_picture(client, db_session):
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    _add_game(db_session, user, title="No Picture Here")
+    db_session.commit()
+    rows = client.get("/library?view_mode=list", headers={"HX-Request": "true"}).text
+    assert '<div class="cgt-list-row-thumb cgt-list-row-thumb--empty"></div>' in rows
+
+
+def test_completion_logged_from_a_games_pane(client, db_session):
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    game, box = _add_game(db_session, user, title="Contra"), _add_game(db_session, user, title="Contra Anniversary Collection")
+    box.release.game.is_collection = True
+    db_session.commit()
+    pane = client.get(f"/library/entries/{game.id}/detail").text
+    assert 'data-label="Contra (Steam)">Log Completion</a>' in pane
+    assert "Log Completion" not in client.get(f"/library/entries/{box.id}/detail").text
+    for page in ("/library", "/tools/match-review", "/completions"):
+        html = client.get(page).text
+        for popup in ("logCompletionModal", "editEntryModal", "addGameModal", "platform-suggestions"):
+            assert html.count(f'id="{popup}"') == 1, f"{popup} on {page}"
+    form = {"library_entry_id": game.id, "completed_at": "2026-12-29", "playthroughs": "2", "view_mode": "none"}
+    assert client.post("/completions/log", data=form).status_code == 204
+    done = db_session.query(models.Completion).one()
+    assert (done.library_entry_id, done.playthroughs) == (game.id, "2")
+    changed = client.post("/completions/log", data={**form, "playthroughs": "3", "completion_id": done.id})
+    assert changed.status_code == 204 and "HX-Retarget" not in changed.headers
+    assert "December 29, 2026" in client.get(f"/library/entries/{game.id}/detail").text

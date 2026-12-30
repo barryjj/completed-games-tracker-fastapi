@@ -249,6 +249,7 @@ from . import (  # noqa: E402
     integrations,
     pages,
     pages_account,
+    pages_collections,
     pages_completions,
     pages_hidden,
     pages_import,
@@ -271,6 +272,7 @@ app.include_router(pages_hidden.router)
 app.include_router(pages_completions.router)
 app.include_router(pages_account.router)
 app.include_router(pages_library.router)
+app.include_router(pages_collections.router)
 app.include_router(integrations.router)
 
 

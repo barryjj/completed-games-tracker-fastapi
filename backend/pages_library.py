@@ -228,6 +228,13 @@ def library_more(
     )
 
 
+def _owned_entry(db: Session, user: models.User, release_id: int | None) -> models.UserLibraryEntry | None:
+    """The user's copy of a release, which is what the parent pickers send."""
+    if not release_id:
+        return None
+    return db.query(models.UserLibraryEntry).filter_by(user_id=user.id, release_id=release_id).first()
+
+
 @router.post("/library/games")
 def add_game(
     request: Request,
@@ -242,12 +249,9 @@ def add_game(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
-    # Resolve parent release_id → game_id
-    parent_id: int | None = None
-    if parent_game_id:
-        parent_release = db.query(models.GameRelease).filter(models.GameRelease.id == parent_game_id).first()
-        if parent_release:
-            parent_id = parent_release.game_id
+    # The base game for DLC, or the collection it's in.
+    parent_entry = _owned_entry(db, current_user, parent_game_id)
+    parent_id = parent_entry.release.game_id if parent_entry and is_dlc else None
 
     title_clean = title.strip()
     # Manual entries: display_name defaults to title if user didn't specify a
@@ -353,6 +357,8 @@ def add_game(
         release_id=release.id,
         import_source="manual",
     )
+    if parent_entry and not is_dlc:
+        entry.collections.append(parent_entry)
     db.add(entry)
     db.commit()
     db.refresh(entry)
@@ -511,12 +517,18 @@ def edit_library_entry(
     game.is_collection = is_collection
     game.is_collection_user_set = True
 
-    # Resolve parent_game_id (release id) → game.parent_id
-    if parent_game_id:
-        parent_release = db.query(models.GameRelease).filter_by(id=parent_game_id).first()
-        game.parent_id = parent_release.game_id if parent_release else None
-    else:
-        game.parent_id = None
+    # The form shows one parent: the base game for DLC, or the first collection.
+    # Changing it swaps that one and leaves any other collections alone.
+    parent_entry = _owned_entry(db, current_user, parent_game_id)
+    if parent_entry is entry:
+        parent_entry = None
+    game.parent_id = parent_entry.release.game_id if parent_entry and is_dlc else None
+    if is_dlc:
+        pass  # its parent is the base game; the collections it's in aren't on the form
+    elif parent_entry is None:
+        entry.collections = []
+    elif parent_entry not in entry.collections:
+        entry.collections = [parent_entry, *entry.collections[1:]]
     game.parent_id_user_set = True
 
     # IGDB link — only for fully-manual games (never overwrite a sync'd game's ID).
@@ -593,6 +605,31 @@ def fetch_igdb_metadata_for_entry(
         logger.warning("IGDB metadata refresh failed for entry %d: %s", entry_id, exc)
 
     return Response(status_code=200)
+
+
+@router.get("/library/entries/{entry_id}/release-lines")
+def release_lines(request: Request, entry_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_web_user)):
+    """The pane's release lines, once IGDB has been asked where the game first
+    came out. A pane opened before that asks for this on load."""
+    from . import igdb as _igdb
+
+    entry = db.query(models.UserLibraryEntry).filter_by(id=entry_id, user_id=current_user.id).first()
+    if not entry:
+        return Response(status_code=404)
+    release, igdb_id = entry.release, entry.release.game.igdb_id
+    saved = (release.raw_data or {}).get("igdb") or {}
+    if igdb_id and "history" not in saved and current_user.twitch_client_id and current_user.twitch_client_secret:
+        try:
+            on = {igdb_id: saved["played_on"]} if saved.get("played_on") else {}
+            found = _igdb.histories(current_user.twitch_client_id, current_user.twitch_client_secret, [igdb_id], on)
+            release.raw_data = {**(release.raw_data or {}), "igdb": {**saved, "history": found.get(igdb_id, {})}}
+            db.commit()
+        except Exception as exc:
+            logger.warning("IGDB release history failed for entry %d: %s", entry_id, type(exc).__name__)
+    lines = _library_detail_context(db, entry, current_user)["release_lines"]
+    return templates.TemplateResponse(
+        request=request, name="partials/_release_lines.html", context={"entry": entry, "release_lines": {**lines, "pending": False}}
+    )
 
 
 @router.post("/library/entries/{entry_id}/unlink-igdb")

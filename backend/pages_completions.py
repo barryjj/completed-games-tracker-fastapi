@@ -26,10 +26,12 @@ from .pages_common import (
     _build_detail_pane_visuals,
     _extract_igdb_meta,
     _extract_steam_meta,
-    _grid_cover_source,
+    _get_all_platforms,
     _needs_metadata_refresh,
+    _release_lines,
     _resolve_view_mode,
     _short_date,
+    _shown_cover_source,
     get_web_user,
     remembered_filters,
     templates,
@@ -200,6 +202,7 @@ def completions_page(
         name="completions.html",
         context={
             "current_user": current_user,
+            "platforms": _get_all_platforms(db),  # suggestions in the pane's Edit game
             "completions": completions,
             "has_completions": has_completions,
             "today": datetime.date.today().isoformat(),
@@ -261,7 +264,7 @@ def _mosaic_request(
         # Only horizontal covers borrow the base game's, as in the grid.
         mosaic.Cover(
             e.release.game.display_title,
-            tuple(u for u in (_grid_cover_source(e, view), e._fallback_h if shape == "h" else None) if u),
+            tuple(u for u in (_shown_cover_source(e, view), e._fallback_h if shape == "h" else None) if u),
         )
         for e in entries
     ]
@@ -454,6 +457,8 @@ def log_completion(
         completion.notes = notes.strip() or None
         db.commit()
         db.refresh(completion)
+        if view_mode == "none":  # logged from a game's pane: there's no list to update
+            return Response(status_code=204)
         _vm = view_mode if view_mode in ("list", "grid_h", "grid_v") else "list"
         _tmpl = "partials/completion_card.html" if _vm in ("grid_h", "grid_v") else "partials/completion_row.html"
         response = templates.TemplateResponse(
@@ -480,6 +485,8 @@ def log_completion(
     sgdb.auto_fetch_grid(db, current_user, entry, orientation="h")
     sgdb.auto_fetch_grid(db, current_user, entry, orientation="v")
     db.refresh(entry)
+    if view_mode == "none":
+        return Response(status_code=204)
 
     view_mode = view_mode if view_mode in ("list", "grid_h", "grid_v") else "list"
     if view_mode in ("grid_h", "grid_v"):
@@ -624,6 +631,7 @@ def completion_detail(
 
     visuals = _build_detail_pane_visuals(db, entry, game, release)
     appdetails = (release.raw_data or {}).get("appdetails") or {}
+    steam_meta, igdb_meta = _extract_steam_meta(appdetails), _extract_igdb_meta(release)
 
     return templates.TemplateResponse(
         request=request,
@@ -634,8 +642,9 @@ def completion_detail(
             "release": release,
             "game": game,
             "appdetails": appdetails,
-            "steam_meta": _extract_steam_meta(appdetails),
-            "igdb_meta": _extract_igdb_meta(release),
+            "steam_meta": steam_meta,
+            "igdb_meta": igdb_meta,
+            "release_lines": _release_lines(db, entry, steam_meta["released"], igdb_meta["year"]),
             "sibling_completions": sibling_completions,
             "achievement_sets": achievements.views_for(db, current_user.id, release),
             "needs_refresh": _needs_metadata_refresh(release),

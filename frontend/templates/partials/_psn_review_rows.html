@@ -21,7 +21,7 @@
   <td class="align-middle">
     <div class="d-flex align-items-center gap-2">
       {% if r.image %}
-      <img class="cgt-list-row-thumb" src="{{ r.image }}" alt="" loading="lazy">
+      <img class="cgt-list-row-thumb" src="{{ r.image }}" alt="" loading="lazy" onerror="cgtRowThumbGone(this)">
       {% else %}
       <div class="cgt-list-row-thumb cgt-list-row-thumb--empty"></div>
       {% endif %}

@@ -1,0 +1,17 @@
+{# Body and footer of "Put in a collection" (see _collection_modal.html). The
+   ones the game is in come first, ticked. #}
+<div class="modal-body">
+  <div class="fw-semibold">{{ entry.title }} <span class="tag-badge {{ entry.release.platform_tag_class }}">{{ entry.release.display_platform }}</span></div>
+  <small class="text-secondary">{{ summary }}</small>
+  <div id="collection-rows" class="mt-2">{% include "partials/_collection_rows.html" %}</div>
+  <h6 class="cgt-coll-heading">Another one?</h6>
+  <input type="search" class="form-control form-control-sm" id="collection-search" placeholder="Search your collections and IGDB…" autocomplete="off"
+         name="q" hx-get="/library/entries/{{ entry.id }}/in-collections/search" hx-trigger="input changed delay:350ms"
+         hx-target="#collection-search-results" hx-sync="this:replace">
+  <div id="collection-search-results" class="mt-1"></div>
+</div>
+<div class="modal-footer">
+  <small class="text-secondary me-auto" id="collection-note" aria-live="polite"></small>
+  <button type="button" class="btn btn-surface btn-sm" data-bs-dismiss="modal">Cancel</button>
+  <button type="button" class="btn btn-primary btn-sm" id="collection-add"></button>
+</div>

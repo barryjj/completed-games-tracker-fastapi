@@ -20,8 +20,9 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
-from . import achievements, artcache, importer, match_review, models, users
+from . import achievements, artcache, igdb, importer, match_review, models, users
 from .models import get_db
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,17 @@ def _grid_cover_source(entry, orientation: str) -> str | None:
 
 
 templates.env.filters["grid_cover_url"] = _grid_cover_url
+
+
+def _shown_cover_source(entry, orientation: str) -> str | None:
+    """An entry's own cover or, when a game in a collection has none, its
+    collection's. For showing only: what decides whether to look for a cover
+    asks for the entry's own (`grid_cover_url`)."""
+    own = _grid_cover_source(entry, orientation)
+    return own or (_grid_cover_source(entry.collections[0], orientation) if entry.collections else None)
+
+
+templates.env.filters["shown_cover_url"] = lambda entry, orientation: artcache.serve(_shown_cover_source(entry, orientation))
 
 
 def _playtime_human(minutes) -> str:
@@ -252,6 +264,7 @@ def _release_year(release) -> str | None:
 
 
 templates.env.filters["release_year"] = _release_year
+
 
 _URL_RE = re.compile(r"https?://[^\s<]+")
 
@@ -549,6 +562,10 @@ def _extract_entitlement_meta(entry) -> dict:
 _STEAM_CDN_BASE = "https://cdn.akamai.steamstatic.com/steam/apps"
 
 
+def _steam_appid(release) -> str | None:
+    return release.external_id if release and release.source == "steam" else None
+
+
 def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
     """Compute the visual chrome (hero, logo, header, parent info) for a
     library detail pane render. Centralized so both library and completion
@@ -559,7 +576,10 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
       2. Valid GameArtwork for this release — native sources (steam/psn) first
 
     For DLC, the parent's hero/logo are the right fallback default since Steam
-    rarely issues distinct art for DLC appids.
+    rarely issues distinct art for DLC appids. A game in a collection, DLC or
+    not, borrows the collection's only until its own is found: `find_hero` and
+    `find_logo` say to look. The logo comes only with the hero, so a game's own
+    hero never has the collection's name on it.
     """
     parent_release = None
     parent_game = None
@@ -578,10 +598,17 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
             parent_entry = db.query(models.UserLibraryEntry).filter_by(user_id=entry.user_id, release_id=parent_release.id).first()
             if parent_entry:
                 parent_entry_id = parent_entry.id
+    elif entry.collections:
+        # In several collections, this is the first; the pane links them all.
+        parent_release = entry.collections[0].release
+        parent_game = parent_release.game
+        parent_entry_id = entry.collections[0].id
 
-    def _user_art_url(art_type: str) -> str | None:
+    collection = entry.collections[0] if entry.collections else None
+
+    def _user_art_url(art_type: str, owner=entry) -> str | None:
         """First UserArtwork URL for this entry matching art_type."""
-        for ua in entry.user_artwork:
+        for ua in owner.user_artwork if owner else ():
             if ua.artwork_type == art_type and ua.url:
                 return ua.url
         return None
@@ -617,20 +644,24 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
 
     # Header (460x215): UserArtwork pick > valid GameArtwork(cover_h)
     header_url = _user_art_url("cover_h") or _art_url(release, "cover_h")
-    fallback_header_url = _art_url(parent_release, "cover_h")
+    fallback_header_url = _user_art_url("cover_h", collection) or _art_url(parent_release, "cover_h")
 
     # Hero (~1920x620): UserArtwork pick > valid GameArtwork(hero)
     hero_url = _user_art_url("hero") or _art_url(release, "hero")
-    fallback_hero_url = _art_url(parent_release, "hero")
+    fallback_hero_url = _user_art_url("hero", collection) or _art_url(parent_release, "hero")
 
-    # Logo (transparent PNG): UserArtwork pick > Steam CDN constructed URL
-    logo_url = _user_art_url("logo") or _steam_logo_url(release)
-    fallback_logo_url = _steam_logo_url(parent_release) if parent_release else None
+    # Logo (transparent PNG): UserArtwork pick > Steam CDN constructed URL. A DLC
+    # that's a game in a collection is a piece of the collection to Steam, with
+    # no logo there.
+    logo_url = _user_art_url("logo") or (None if collection and game.is_dlc else _steam_logo_url(release))
+    fallback_logo_url = _user_art_url("logo", collection) or _steam_logo_url(parent_release)
+    if collection and hero_url:
+        fallback_logo_url = None
 
     # Compute a "subtitle" for DLC display_title — what's left after stripping
     # Parent appid — shown alongside the parent name in the parent row of
     # the metadata block. Just the Steam external_id; safe to be None.
-    parent_appid = parent_release.external_id if parent_release else None
+    parent_appid = _steam_appid(parent_release)
 
     # Contextual label + chip class for the parent relationship.
     # The template uses these to render the label as a colored chip
@@ -641,7 +672,7 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
     parent_label = None
     parent_label_class = None
     if parent_game:
-        if game.is_dlc:
+        if game.is_dlc and parent_entry_id not in [c.id for c in entry.collections]:
             parent_label = "Base Game"
             parent_label_class = "tag-dlc"
         else:
@@ -663,13 +694,121 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
         "fallback_hero_url": serve(fallback_hero_url),
         "logo_url": serve(logo_url),
         "fallback_logo_url": serve(fallback_logo_url),
+        "find_hero": not hero_url and bool(collection or not fallback_hero_url),
+        "find_logo": not logo_url and bool(collection or not fallback_logo_url),
         "parent_game": parent_game,
         "parent_entry_id": parent_entry_id,
         "parent_appid": parent_appid,
+        "other_collections": [(c, _steam_appid(c.release)) for c in entry.collections if c.id != parent_entry_id],
         "parent_label": parent_label,
         "parent_label_class": parent_label_class,
         "parent_release_id": parent_release_id,
         "parent_edit_label": parent_edit_label,
+    }
+
+
+def _platform_chips(db: Session, ids: list[int]) -> list[tuple[str, str]]:
+    """(name, badge class) for IGDB platforms. DOS is PC; one the app has no
+    platform for still gets its name."""
+    ids = list(dict.fromkeys(6 if i == 13 else i for i in ids))
+    known = {p.igdb_id: p for p in db.query(models.Platform).filter(models.Platform.igdb_id.in_(ids))}
+    chips = []
+    for i in ids:
+        if i in known:
+            chips.append((known[i].display_title, known[i].css_class))
+        elif i in igdb.OLD_PLATFORMS:
+            chips.append((igdb.OLD_PLATFORMS[i], "tag-source"))
+    return chips
+
+
+def _is_original(release, original: dict) -> bool:
+    """This copy is on a system the game first came out on, so naming that
+    system again says nothing. A Steam copy is the PC game."""
+    here = release.platform_obj
+    if here is None:
+        return False
+    return bool({here.igdb_id, *((6, 13) if here.name == "Steam" else ())} & set(original.get("platforms") or []))
+
+
+def _name_label(db: Session, release) -> str:
+    """What tells this copy from another game of the same name: the system it
+    first came out on, or the year when it's a game of this platform."""
+    original = (((release.raw_data or {}).get("igdb") or {}).get("history") or {}).get("original") or {}
+    if original and not _is_original(release, original):
+        chips = _platform_chips(db, original.get("platforms") or [])
+        if chips:
+            return chips[0][0]
+    return _release_year(release) or ""
+
+
+def _label_same_names(db: Session, entries) -> None:
+    """Stamp `same_name` on entries that look like another one the user has: the
+    same name on the same platform. Contra began as an arcade, an NES and a
+    Famicom game, and all three are on Steam in one collection; Prey is from 2006
+    and 2017. Only games count, with the DLC that are games in a collection. A
+    label they'd all share is left out. Every screen shows it through the
+    `same_name` filter; the rest of the names stay bare."""
+    for e in entries:
+        e.same_name = ""
+    names = {e.title.lower() for e in entries if not e.release.game.is_dlc or e.collections}
+    if not names:
+        return
+    shown = func.lower(func.coalesce(models.Game.display_name, models.Game.title))
+    owned = (
+        db.query(shown, models.GameRelease.platform_id)
+        .select_from(models.UserLibraryEntry)
+        .join(models.GameRelease, models.UserLibraryEntry.release_id == models.GameRelease.id)
+        .join(models.Game, models.GameRelease.game_id == models.Game.id)
+        .filter(
+            models.UserLibraryEntry.user_id == entries[0].user_id,
+            models.UserLibraryEntry.is_hidden.is_(False),
+            or_(models.Game.is_dlc.is_(False), models.UserLibraryEntry.collections.any()),
+        )
+    )
+    pairs = owned.filter(shown.in_(sorted(names))).group_by(shown, models.GameRelease.platform_id).having(func.count() > 1).all()
+    if not pairs:
+        return
+    labels: dict[tuple, dict[int, str]] = {tuple(pair): {} for pair in pairs}
+    for name, release in owned.filter(shown.in_(sorted({pair[0] for pair in pairs}))).with_entities(shown, models.GameRelease):
+        if (name, release.platform_id) in labels:
+            labels[name, release.platform_id][release.id] = _name_label(db, release)
+    for e in entries:
+        same = labels.get((e.title.lower(), e.release.platform_id), {})
+        if len(set(same.values())) > 1:
+            e.same_name = same.get(e.release_id, "")
+
+
+templates.env.filters["same_name"] = lambda entry: getattr(entry, "same_name", "")
+
+
+def _release_lines(db: Session, entry, steam_released: str, igdb_year, other: str = "") -> dict:
+    """When this copy came out, then where and when the game first did, if that
+    was somewhere else or another year.
+
+    `pending` is True when IGDB hasn't been asked for the history yet."""
+    release = entry.release
+    saved = (release.raw_data or {}).get("igdb") or {}
+    original = (saved.get("history") or {}).get("original") or {}
+    released = steam_released
+    if original:
+        if not released and release.platform_obj is not None and release.platform_obj.name == "Steam":
+            # Added by hand, so its store date is the collection's.
+            sold_as = [e.release for e in entry.collections if e.release.source == "steam"]
+            dates = [_extract_steam_meta((r.raw_data or {}).get("appdetails") or {})["released"] for r in sold_as]
+            released = next((d for d in dates if d), "")
+        here, year = _is_original(release, original), str(original.get("year") or "")
+        released = released or other or (year if here else "")
+        chips = [] if here else _platform_chips(db, original.get("platforms") or [])
+        lines = [
+            {"label": "Released", "chips": [], "text": released},
+            {"label": "Original platform", "chips": chips, "text": ""},
+            {"label": "Originally released", "chips": [], "text": "" if here and year in str(released) else year},
+        ]
+    else:
+        lines = [{"label": "Released", "chips": [], "text": released or igdb_year or other}]
+    return {
+        "lines": [line for line in lines if line["chips"] or line["text"]],
+        "pending": bool(release.game.igdb_id) and "history" not in saved,
     }
 
 
@@ -679,11 +818,12 @@ def _library_detail_context(db: Session, entry, current_user) -> dict:
     than a copy of it that falls behind every time the pane gains a field."""
     game = entry.release.game
 
-    # Child DLC / collection members: other Game rows where parent_id == this
-    # game.id AND the current user owns at least one of their releases.
-    child_entries = []
-    if not game.is_dlc:  # only base games / collections show children
-        child_entries = (
+    # Its DLC, and the games in it if it's a collection: two separate lists.
+    # DLC is per store: a base game shared by Steam and PSN (Control Ultimate
+    # Edition) must not show the other store's DLC. Members already belong to
+    # one copy, whatever platform they're on.
+    def children(*belongs) -> list[models.UserLibraryEntry]:
+        return (
             db.query(models.UserLibraryEntry)
             .options(
                 joinedload(models.UserLibraryEntry.release).joinedload(models.GameRelease.game),
@@ -693,40 +833,62 @@ def _library_detail_context(db: Session, entry, current_user) -> dict:
             )
             .join(models.GameRelease)
             .join(models.Game)
-            .filter(
-                models.UserLibraryEntry.user_id == current_user.id,
-                models.Game.parent_id == game.id,
-                # DLC is platform-specific. When a base Game row is shared across
-                # stores (e.g. Control Ultimate Edition has both a Steam and a
-                # PSN release), an unscoped parent_id lookup leaks the other
-                # store's DLC into this pane. Require a DLC child's release to
-                # match the source of the release being viewed. Collection
-                # members are not platform-bound, so leave those unscoped.
-                or_(
-                    models.Game.is_dlc.is_(False),
-                    models.GameRelease.source == entry.release.source,
-                ),
-            )
+            .filter(models.UserLibraryEntry.user_id == current_user.id, *belongs)
             .order_by(models.Game.title)
             .all()
         )
 
+    # A DLC that is a game in this collection is listed there, not twice.
+    dlc_entries = (
+        []
+        if game.is_dlc
+        else children(
+            models.Game.parent_id == game.id,
+            models.GameRelease.source == entry.release.source,
+            ~models.UserLibraryEntry.collections.any(models.UserLibraryEntry.id == entry.id),
+        )
+    )
+    member_entries = children(models.UserLibraryEntry.collections.any(models.UserLibraryEntry.id == entry.id))
+    _label_same_names(db, [entry, *member_entries])
+
     appdetails = (entry.release.raw_data or {}).get("appdetails") or {}
+    steam_meta = _extract_steam_meta(appdetails)
+    igdb_meta = _extract_igdb_meta(entry.release)
+    psn_meta = _extract_psn_store_meta(entry.release)
     return {
         "entry": entry,
         "game": game,
         "release": entry.release,
         "appdetails": appdetails,
-        "steam_meta": _extract_steam_meta(appdetails),
-        "igdb_meta": _extract_igdb_meta(entry.release),
-        "psn_meta": _extract_psn_store_meta(entry.release),
+        "steam_meta": steam_meta,
+        "igdb_meta": igdb_meta,
+        "psn_meta": psn_meta,
+        "release_lines": _release_lines(db, entry, steam_meta["released"], igdb_meta["year"], psn_meta.get("released") or ""),
         "entitlement_meta": _extract_entitlement_meta(entry),
-        "child_entries": child_entries,
+        "dlc_entries": dlc_entries,
+        "member_entries": member_entries,
         "completions": sorted(entry.completions, key=lambda c: c.completed_at, reverse=True),
         "achievement_sets": achievements.views_for(db, current_user.id, entry.release) if current_user else [],
         "current_user": current_user,
         **_build_detail_pane_visuals(db, entry, game, entry.release),
     }
+
+
+def _load_collections(db: Session, entries) -> None:
+    """Fill `collections` on every entry in one query, not one per row."""
+    ids = [e.id for e in entries]
+    loaded = (
+        db.query(models.collection_members.c.member_entry_id, models.UserLibraryEntry)
+        .join(models.UserLibraryEntry, models.UserLibraryEntry.id == models.collection_members.c.collection_entry_id)
+        .options(joinedload(models.UserLibraryEntry.release).joinedload(models.GameRelease.game))
+        .filter(models.collection_members.c.member_entry_id.in_(ids))
+        .order_by(models.UserLibraryEntry.id)
+    )
+    found: dict[int, list] = {}
+    for member_id, collection in loaded:
+        found.setdefault(member_id, []).append(collection)
+    for e in entries:
+        set_committed_value(e, "collections", found.get(e.id, []))
 
 
 def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
@@ -741,8 +903,17 @@ def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
     library. Requires current_user to look up the library entry — omit (or
     pass None) for callers where the user isn't available (completions pane).
 
+    A game in a collection has a label the same way; its cover comes from
+    `shown_cover_url`.
+
     One batched query per data type — avoids N+1 across long lists."""
-    parent_ids = {e.release.game.parent_id for e in entries if e.release.game.parent_id}
+    _load_collections(db, entries)
+    _label_same_names(db, entries)
+
+    def parent_of(e) -> int | None:
+        return e.release.game.parent_id or (e.collections[0].release.game_id if e.collections else None)
+
+    parent_ids = {pid for e in entries if (pid := parent_of(e))}
     parent_art: dict[int, dict[str, str | None]] = {}
     parent_meta: dict[int, dict] = {}  # game_id → {label, release_id}
 
@@ -784,13 +955,18 @@ def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
                 }
 
     for e in entries:
-        parent_id = e.release.game.parent_id
-        p = parent_art.get(parent_id) if parent_id else None
+        parent_id = parent_of(e)
+        p = parent_art.get(parent_id) if parent_id and not e.collections else None
         e._fallback_v = (p or {}).get("cover_v")
         e._fallback_h = (p or {}).get("cover_h")
         meta = parent_meta.get(parent_id) if parent_id else None
         e._parent_label = meta["label"] if meta else ""
         e._parent_release_id = meta["release_id"] if meta else ""
+        if e.collections and not e.release.game.parent_id:
+            # The copy it's actually in, when the collection is owned twice.
+            release = e.collections[0].release
+            e._parent_label = f"{release.game.display_title} ({release.platform})"
+            e._parent_release_id = release.id
 
 
 def _get_all_platforms(db: Session) -> list[models.Platform]:
@@ -980,16 +1156,14 @@ def _build_lib_query(
     if view not in VIEW_OPTIONS:
         view = "default"
     if view == "default":
-        base_q = base_q.filter(models.Game.is_dlc == False)
+        # A DLC in a collection is one of its games (SEGA Mega Drive, Halo: MCC).
+        base_q = base_q.filter(or_(models.Game.is_dlc == False, models.UserLibraryEntry.collections.any()))
     elif view == "dlc":
         base_q = base_q.filter(models.Game.is_dlc == True)
     elif view == "collections":
         base_q = base_q.filter(models.Game.is_collection == True)
     elif view == "in_collection":
-        base_q = base_q.filter(
-            models.Game.parent_id != None,
-            models.Game.is_dlc == False,
-        )
+        base_q = base_q.filter(models.UserLibraryEntry.collections.any())
     elif view == "manual":
         base_q = base_q.filter(models.UserLibraryEntry.import_source == "manual")
     if missing_art:

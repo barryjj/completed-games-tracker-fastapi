@@ -1,0 +1,8 @@
+{# When and where it came out: rows for the pane's details list. `pending` asks
+   IGDB once for a game whose first release isn't saved yet. #}
+{% if release_lines.pending %}<div class="cgt-release-lines" hx-get="/library/entries/{{ entry.id }}/release-lines" hx-trigger="load" hx-swap="outerHTML">{% endif %}
+{% for line in release_lines.lines %}
+<dt>{{ line.label }}</dt>
+<dd>{% if line.text %}{{ line.text }}{% endif %}{% for name, css in line.chips %} <span class="tag-badge {{ css }}">{{ name }}</span>{% endfor %}</dd>
+{% endfor %}
+{% if release_lines.pending %}</div>{% endif %}

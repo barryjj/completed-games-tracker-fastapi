@@ -125,9 +125,9 @@
     <input type="checkbox" class="form-check-input mt-0 cgt-row-cb" data-id="{{ c.id }}" onchange="cgtRowCheck(this)">
     {% endif %}
     {% if cover %}
-    <img src="{{ cover }}" alt="" loading="lazy" class="cgt-result-row__thumb cgt-match-row__thumb--clickable" onclick="openMatchReviewDetail({{ synced.id if synced else 0 }})" title="View synced entry">
+    <img src="{{ cover }}" alt="" loading="lazy" class="cgt-result-row__thumb cgt-match-row__thumb--clickable" onclick="openMatchReviewDetail({{ synced.id if synced else 0 }})" title="View synced entry" onerror="cgtRowThumbGone(this)">
     {% else %}
-    <div class="cgt-result-row__thumb cgt-match-row__thumb--empty"></div>
+    <div class="cgt-result-row__thumb cgt-result-row__thumb--empty"></div>
     {% endif %}
     <div class="cgt-result-row__body">
       <div class="cgt-result-row__title" onclick="openMatchReviewDetail({{ synced.id if synced else 0 }})">{{ c.synced_title }}</div>
@@ -529,5 +529,9 @@ document.addEventListener('DOMContentLoaded', function () {
   <div class="offcanvas-resize-handle" title="Drag to resize"></div>
   <div id="match-review-detail-content"></div>
 </div>
+
+{% include "partials/_add_game_modal.html" %}
+{% include "partials/_edit_entry_modal.html" %}
+{% include "partials/_log_completion_modal.html" %}
 
 {% endblock %}

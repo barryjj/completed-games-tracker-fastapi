@@ -9,7 +9,7 @@
 //     we remove the closest matching ancestor. Lets grid cards collapse to
 //     their placeholder.
 //   - Otherwise we hide the immediate parent (detail-pane behavior).
-//   - For [class*="thumb"] list rows, we just remove the img.
+//   - List rows swap in an empty picture (cgtRowThumbGone).
 // Collapse the .cgt-detail-hero block only when every img inside it has been
 // hidden. Called after either the hero or the logo fails — each one hides
 // itself first, then calls this to decide whether the whole block goes away.
@@ -94,6 +94,22 @@ window.cgtAutoFetchLogo = function(img, entryId) {
     .catch(function() { /* silent — best-effort */ });
 };
 
+// List rows: an empty picture holds the place of one that's missing or won't
+// load, so every row stays the same height. The image's first class names it.
+window.cgtRowThumbGone = function(img) {
+  var empty = document.createElement('span');
+  empty.className = img.classList[0] + ' ' + img.classList[0] + '--empty';
+  img.replaceWith(empty);
+};
+window.cgtRowThumbFound = function(empty, url) {
+  var img = document.createElement('img');
+  img.className = 'cgt-list-row-thumb';
+  img.alt = '';
+  img.onerror = function() { window.cgtRowThumbGone(img); };
+  img.src = url;
+  empty.replaceWith(img);
+};
+
 window.cgtCoverFallback = function(img) {
   var fb = img.dataset.fallback;
   if (fb && img.src !== fb) {
@@ -107,7 +123,7 @@ window.cgtCoverFallback = function(img) {
     if (container) { container.remove(); return; }
   }
   if (img.classList.contains('cgt-list-row-thumb')) {
-    img.remove();
+    window.cgtRowThumbGone(img);
     return;
   }
   if (img.parentElement) img.parentElement.style.display = 'none';

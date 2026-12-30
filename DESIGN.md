@@ -427,6 +427,62 @@ box until keyboard focus. Keep it **outside** the swapped area, tied to the
 filter form with `form=`: triggers bind to it once, at load. The count is then
 refreshed with `hx-select-oob`. Completions only so far.
 
+### Collections (#153)
+A collection's pane has **Games in this collection**, and DLC in its own box
+below. Both are left out when empty, so **More > Import games from IGDB** is
+always there (`partials/_collection_modal.html`).
+
+The popup lists IGDB's games: tick, cover, name, where and when it first came out
+in small muted text ("NES, 1987"), and a pencil to change the name or the match.
+What's true of every row is said once, above the list. Then a search, then what's
+already in it. A game is never linked by title alone: IGDB id or Steam app id
+decides, and when neither can, the row says so and starts unticked. Nothing is
+saved until Add.
+
+There's one entry per game per platform, except that **each collection has its own
+games**: a copy in another collection, or its DLC, is never offered or reused. The
+Final Fight in Capcom Beat 'Em Up Bundle isn't Capcom Arcade Stadium's DLC. They
+share an IGDB id.
+
+**More > Put in a collection** on a game is the same popup the other way round:
+the collections it's in (ticked; untick to take it out), the ones IGDB says hold
+it, and a search. One that isn't in the library is made on the platform chosen,
+from IGDB or by its typed name. Only the user's tick puts a game in a collection.
+
+**Platform = where it's owned and played**, so a collection's games are on the
+collection's platform, emulated or not. A copy already on the older system (Dawn
+of Sorrow on NDS) is a second entry and stays as it is.
+
+**Rows with a wide cover** are all one height, in every list and in the pane's boxes: the
+image class's `--empty` version stands in when there's no picture, and `cgtRowThumbGone`
+swaps it in when one won't load. Importing games looks for each new one's wide cover, hero and logo
+on SteamGridDB, one at a time, and fills in its row; the tall cover is IGDB's.
+
+**A game in a collection uses its own art**, DLC or not, looked up on SteamGridDB as the
+game it is, by name and year. The collection's art only stands in when nothing is found: it's
+never saved on the game, never stops the lookup, and its logo only comes with its hero. In
+templates, `shown_cover_url` is what to draw and `grid_cover_url` is the game's own. Plain DLC
+falls back to its base game's art: Steam gives DLC a wide cover and usually nothing else.
+
+**Games sold as DLC** (SEGA Mega Drive, Capcom Arcade Stadium, Halo: MCC): the DLC
+is itself put in the collection. It stays a DLC, keeps its completions, and shows
+in the library beside the games with both tags. The pane lists it under the games,
+not under DLC. Extras (soundtracks, language packs) stay plain DLC.
+
+**Same name, same platform** (three Contras on Steam, two Preys): the system each
+first came out on follows the name in small muted text, or the year for a game of
+that platform (Prey 2006, Prey 2017), through the `same_name` filter. Only on those
+games, in lists and the grid's tooltip. DLC only count when they're in a collection,
+and a label they'd all share is left out.
+
+**Release lines** (`partials/_release_lines.html`, both panes): **Released** is this
+copy's date (a game added by hand to a Steam collection takes the collection's).
+**Original platform** [chips] and **Originally released** (year) follow, from IGDB,
+only when they say something else: a copy on the original system names no platform,
+and no year if it's the same one. A port to another old system is its own version:
+the Genesis Altered Beast says Genesis, not Arcade. A remaster traces back to the
+first game, with no line for the remaster itself.
+
 ### Save as image (#137)
 In the grid views only, a picture icon at the right end of the filter row opens
 `partials/_mosaic_modal.html`: a preview, then a label | control grid
@@ -688,9 +744,13 @@ preview (keeping the sheet details and candidate footer) and puts the cover into
 import row (`cgtImportRowThumb`) instead of redrawing a library tile.
 
 ### More dropdown items (in order)
-Edit game → Refresh game metadata (Steam only) → Refresh IGDB metadata → Unlink IGDB →
-Find vertical/horizontal cover / hero / logo (SGDB, if key set) → Logo position (when a
-hero + logo exist) → Reset overrides → Delete
+Edit game → Log Completion (library pane, not on a collection) → Import games from IGDB / Put in a collection (library pane) → Refresh metadata
+(Steam only) → Refresh IGDB metadata → Unlink IGDB → Artwork › → Logo position › → Logo
+size › (when a hero + logo exist) → Hide (library pane) → Remove / Delete
+
+Artwork › holds Find vertical/horizontal cover / hero / logo (SGDB, if key set), then a Reset
+for each piece the user replaced. New artwork actions go in there, not in the main menu.
+Submenus are one level deep, never nested.
 
 ### Hero logo position
 `entry.logo_position` (nullable) anchors the logo overlay: `top-left` / `top-center` /
