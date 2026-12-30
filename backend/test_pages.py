@@ -5327,3 +5327,12 @@ def test_artwork_actions_have_their_own_menu(client, db_session):
     db_session.commit()
     find = ["Find vertical cover", "Find horizontal cover", "Find hero image", "Find logo"]
     assert [artwork_menu(url) for url in panes] == [[*find, "Reset logo"]] * 2
+
+
+def test_library_rows_hold_a_place_for_a_missing_picture(client, db_session):
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    _add_game(db_session, user, title="No Picture Here")
+    db_session.commit()
+    rows = client.get("/library?view_mode=list", headers={"HX-Request": "true"}).text
+    assert '<div class="cgt-list-row-thumb cgt-list-row-thumb--empty"></div>' in rows

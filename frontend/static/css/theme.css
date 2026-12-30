@@ -2426,7 +2426,7 @@ body:has(.cgt-match-nav--sticky) {
   flex-shrink: 0;
 }
 
-.cgt-match-row__thumb--empty {
+.cgt-result-row__thumb--empty {
   background: var(--ctp-surface1);
 }
 .cgt-match-row__thumb--clickable {

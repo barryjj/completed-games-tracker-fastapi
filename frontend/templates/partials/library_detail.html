@@ -431,8 +431,9 @@
                 hx-target="{{ pane_target or '#library-detail-content' }}"
                 hx-swap="innerHTML">
               <td class="cgt-list-thumb-cell">
-                {% if _thumb %}<img class="cgt-list-row-thumb" src="{{ _thumb }}" alt="" loading="lazy"
-                                   onerror="this.remove()">{% endif %}
+                {# No picture: an empty one holds the row's height. #}
+                {% if _thumb %}<img class="cgt-list-row-thumb" src="{{ _thumb }}" alt="" loading="lazy" onerror="cgtRowThumbGone(this)">
+                {% else %}<span class="cgt-list-row-thumb cgt-list-row-thumb--empty" data-thumb="{{ child.id }}"></span>{% endif %}
               </td>
               <td>
                 {{ child.release.game.display_title }}
