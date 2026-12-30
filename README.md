@@ -33,8 +33,8 @@ FastAPI web app and ships with a Tauri desktop shell.
   developer, genres, Metacritic), description, DLC, completion history and achievement
   progress.
 - **Collections**: import the games in one from IGDB's list, or put a game in a collection
-  from its own pane. The games go on the collection's platform, games you already have are
-  linked rather than copied, and a game can be in several collections. Games sold as DLC, as in
+  from its own pane. The games go on the collection's platform. Ones you already have are
+  linked rather than copied, unless they came with another collection. Games sold as DLC, as in
   Halo: MCC, show up beside your other games.
 - The pane shows when your copy came out, and where and when the game first did.
 - DLC links to its base game. Soundtracks, art books, demos and other non-games are hidden
@@ -43,7 +43,8 @@ FastAPI web app and ships with a Tauri desktop shell.
 
 ### Completions
 
-- Log a completion with a date (day, month or year precision), a playthrough count and notes, from the Completions page or a game's own pane.
+- Log a completion with a date (day, month or year precision), a playthrough count and
+  notes, from the Completions page or a game's own pane.
   Repeat clears are a one-click "+1".
 - Browse by this year, last year, all time or a custom range, as a list or a cover grid.
 - **Save as image** stitches the covers of the completions on screen, a year or any other
