@@ -5230,9 +5230,9 @@ def test_editing_from_the_detail_pane_keeps_it_open():
     def read(name):
         return open(src + "/" + name).read()
 
-    lib, lib_pane = read("library.html"), read("partials/library_detail.html")
+    lib, lib_pane = read("partials/_edit_entry_modal.html"), read("partials/library_detail.html")
     assert "closeDetailAndEdit" not in lib + lib_pane
-    assert 'onclick="editFromDetail(this.dataset)' in lib_pane
+    assert 'onclick="editFromDetail(this)' in lib_pane
     edit = lib[lib.index("function editFromDetail(") :]
     assert ".hide()" not in edit[: edit.index("}")], "the pane must not be closed for the edit"
     save = lib[lib.index("fetch('/library/entries/' + _editEntryId") :]

@@ -26,6 +26,7 @@ from .pages_common import (
     _build_detail_pane_visuals,
     _extract_igdb_meta,
     _extract_steam_meta,
+    _get_all_platforms,
     _grid_cover_source,
     _needs_metadata_refresh,
     _release_lines,
@@ -201,6 +202,7 @@ def completions_page(
         name="completions.html",
         context={
             "current_user": current_user,
+            "platforms": _get_all_platforms(db),  # suggestions in the pane's Edit game
             "completions": completions,
             "has_completions": has_completions,
             "today": datetime.date.today().isoformat(),
