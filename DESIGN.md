@@ -429,34 +429,53 @@ refreshed with `hx-select-oob`. Completions only so far.
 
 ### Collections (#153)
 A collection's pane has **Games in this collection**, and DLC in its own box
-below. Both are left out when empty, so **More > Add games in this collection**
-is always there; the box's own **Add games** button opens the same popup
-(`partials/_collection_modal.html`).
+below. Both are left out when empty, so **More > Import games from IGDB** is
+always there (`partials/_collection_modal.html`).
 
-The popup lists IGDB's games: tick, cover, name, version ("2012 remaster"),
-platform. The version is on every row, here and in the pane, because a remaster
-and the original share a name. Then a search, then what's already in it. A game
-is never linked by title alone: IGDB id or Steam app id decides, and when
-neither can, the row says so and starts unticked. Nothing is saved until Add.
+The popup lists IGDB's games: tick, cover, name, where and when it first came out
+in small muted text ("NES, 1987"), and a pencil to change the name or the match.
+What's true of every row is said once, above the list. Then a search, then what's
+already in it. A game is never linked by title alone: IGDB id or Steam app id
+decides, and when neither can, the row says so and starts unticked. Nothing is
+saved until Add.
+
+There's one entry per game per platform, except that **each collection has its own
+games**: a copy in another collection, or its DLC, is never offered or reused. The
+Final Fight in Capcom Beat 'Em Up Bundle isn't Capcom Arcade Stadium's DLC. They
+share an IGDB id.
 
 **More > Put in a collection** on a game is the same popup the other way round:
 the collections it's in (ticked; untick to take it out), the ones IGDB says hold
 it, and a search. One that isn't in the library is made on the platform chosen,
 from IGDB or by its typed name. Only the user's tick puts a game in a collection.
 
-**Platform = what the version played was built for.** An emulated game keeps its
-own (NES, Genesis, Arcade), whatever store the collection came from. A remaster,
-a remake or a real port is on what the collection runs on. DOS counts as PC.
+**Platform = where it's owned and played**, so a collection's games are on the
+collection's platform, emulated or not. A copy already on the older system (Dawn
+of Sorrow on NDS) is a second entry and stays as it is.
 
-**Games sold as DLC** (SEGA Mega Drive, Halo: MCC): adding one makes the game's
-own entry and moves the DLC's completions to it; the row says which. After that
-the pane lists the game, not the DLC, and completions can't go on the DLC. Any
-other DLC keeps its completions.
+**Rows with a wide cover** are all one height, in every list and in the pane's boxes: the
+image class's `--empty` version stands in when there's no picture, and `cgtRowThumbGone`
+swaps it in when one won't load. Importing games looks for each new one's wide cover, hero and logo
+on SteamGridDB, one at a time, and fills in its row; the tall cover is IGDB's.
 
-**Release lines** (`partials/_release_lines.html`, both panes), from IGDB:
-**Original release** [chips], **Release year**, **Remastered** or **Remade**
-(year, chips), **On Steam** (date). A line with nothing to say is left out, and
-a game IGDB doesn't know shows the one **Released** line.
+**Games sold as DLC** (SEGA Mega Drive, Capcom Arcade Stadium, Halo: MCC): the DLC
+is itself put in the collection. It stays a DLC, keeps its completions, and shows
+in the library beside the games with both tags. The pane lists it under the games,
+not under DLC. Extras (soundtracks, language packs) stay plain DLC.
+
+**Same name, same platform** (three Contras on Steam, two Preys): the system each
+first came out on follows the name in small muted text, or the year for a game of
+that platform (Prey 2006, Prey 2017), through the `same_name` filter. Only on those
+games, in lists and the grid's tooltip. DLC only count when they're in a collection,
+and a label they'd all share is left out.
+
+**Release lines** (`partials/_release_lines.html`, both panes): **Released** is this
+copy's date (a game added by hand to a Steam collection takes the collection's).
+**Original platform** [chips] and **Originally released** (year) follow, from IGDB,
+only when they say something else: a copy on the original system names no platform,
+and no year if it's the same one. A port to another old system is its own version:
+the Genesis Altered Beast says Genesis, not Arcade. A remaster traces back to the
+first game, with no line for the remaster itself.
 
 ### Save as image (#137)
 In the grid views only, a picture icon at the right end of the filter row opens

@@ -18,7 +18,7 @@ from urllib.parse import unquote
 from fastapi import Depends, Request
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, contains_eager, joinedload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -254,22 +254,6 @@ def _release_year(release) -> str | None:
 
 templates.env.filters["release_year"] = _release_year
 
-
-# IGDB's game_type, in words that tell two versions of a game apart.
-_VERSION_KINDS = {0: "original", 4: "standalone expansion", 8: "remake", 9: "remaster", 10: "expanded", 11: "port"}
-
-
-def version_label(year: int | str | None, game_type: int | None) -> str:
-    """ "2012 remaster", "1994 original": which version of a game this is."""
-    kind = _VERSION_KINDS.get(game_type, "") if game_type is not None else ""
-    return " ".join(str(x) for x in (year, kind) if x)
-
-
-def _release_version(release) -> str:
-    return version_label(_release_year(release), ((release.raw_data or {}).get("igdb") or {}).get("game_type"))
-
-
-templates.env.filters["release_version"] = _release_version
 
 _URL_RE = re.compile(r"https?://[^\s<]+")
 
@@ -668,7 +652,7 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
     parent_label = None
     parent_label_class = None
     if parent_game:
-        if game.is_dlc:
+        if game.is_dlc and parent_entry_id not in [c.id for c in entry.collections]:
             parent_label = "Base Game"
             parent_label_class = "tag-dlc"
         else:
@@ -693,7 +677,7 @@ def _build_detail_pane_visuals(db: Session, entry, game, release) -> dict:
         "parent_game": parent_game,
         "parent_entry_id": parent_entry_id,
         "parent_appid": parent_appid,
-        "other_collections": [] if game.parent_id else [(c, _steam_appid(c.release)) for c in entry.collections[1:]],
+        "other_collections": [(c, _steam_appid(c.release)) for c in entry.collections if c.id != parent_entry_id],
         "parent_label": parent_label,
         "parent_label_class": parent_label_class,
         "parent_release_id": parent_release_id,
@@ -715,32 +699,91 @@ def _platform_chips(db: Session, ids: list[int]) -> list[tuple[str, str]]:
     return chips
 
 
+def _is_original(release, original: dict) -> bool:
+    """This copy is on a system the game first came out on, so naming that
+    system again says nothing. A Steam copy is the PC game."""
+    here = release.platform_obj
+    if here is None:
+        return False
+    return bool({here.igdb_id, *((6, 13) if here.name == "Steam" else ())} & set(original.get("platforms") or []))
+
+
+def _name_label(db: Session, release) -> str:
+    """What tells this copy from another game of the same name: the system it
+    first came out on, or the year when it's a game of this platform."""
+    original = (((release.raw_data or {}).get("igdb") or {}).get("history") or {}).get("original") or {}
+    if original and not _is_original(release, original):
+        chips = _platform_chips(db, original.get("platforms") or [])
+        if chips:
+            return chips[0][0]
+    return _release_year(release) or ""
+
+
+def _label_same_names(db: Session, entries) -> None:
+    """Stamp `same_name` on entries that look like another one the user has: the
+    same name on the same platform. Contra began as an arcade, an NES and a
+    Famicom game, and all three are on Steam in one collection; Prey is from 2006
+    and 2017. Only games count, with the DLC that are games in a collection. A
+    label they'd all share is left out. Every screen shows it through the
+    `same_name` filter; the rest of the names stay bare."""
+    for e in entries:
+        e.same_name = ""
+    names = {e.title.lower() for e in entries if not e.release.game.is_dlc or e.collections}
+    if not names:
+        return
+    shown = func.lower(func.coalesce(models.Game.display_name, models.Game.title))
+    owned = (
+        db.query(shown, models.GameRelease.platform_id)
+        .select_from(models.UserLibraryEntry)
+        .join(models.GameRelease, models.UserLibraryEntry.release_id == models.GameRelease.id)
+        .join(models.Game, models.GameRelease.game_id == models.Game.id)
+        .filter(
+            models.UserLibraryEntry.user_id == entries[0].user_id,
+            models.UserLibraryEntry.is_hidden.is_(False),
+            or_(models.Game.is_dlc.is_(False), models.UserLibraryEntry.collections.any()),
+        )
+    )
+    pairs = owned.filter(shown.in_(sorted(names))).group_by(shown, models.GameRelease.platform_id).having(func.count() > 1).all()
+    if not pairs:
+        return
+    labels: dict[tuple, dict[int, str]] = {tuple(pair): {} for pair in pairs}
+    for name, release in owned.filter(shown.in_(sorted({pair[0] for pair in pairs}))).with_entities(shown, models.GameRelease):
+        if (name, release.platform_id) in labels:
+            labels[name, release.platform_id][release.id] = _name_label(db, release)
+    for e in entries:
+        same = labels.get((e.title.lower(), e.release.platform_id), {})
+        if len(set(same.values())) > 1:
+            e.same_name = same.get(e.release_id, "")
+
+
+templates.env.filters["same_name"] = lambda entry: getattr(entry, "same_name", "")
+
+
 def _release_lines(db: Session, entry, steam_released: str, igdb_year, other: str = "") -> dict:
-    """When it came out: where the game first did, when it was remade, and when
-    it reached Steam. Without IGDB's history, the one date there is.
+    """When this copy came out, then where and when the game first did, if that
+    was somewhere else or another year.
 
     `pending` is True when IGDB hasn't been asked for the history yet."""
     release = entry.release
     saved = (release.raw_data or {}).get("igdb") or {}
-    past = saved.get("history") or {}
-    lines: list[dict] = []
-    original, remade = past.get("original") or {}, past.get("remade") or {}
+    original = (saved.get("history") or {}).get("original") or {}
+    released = steam_released
     if original:
-        lines.append({"label": "Original release", "chips": _platform_chips(db, original.get("platforms") or []), "text": ""})
-        lines.append({"label": "Release year", "chips": [], "text": original.get("year")})
-    if remade:
-        chips = _platform_chips(db, remade.get("platforms") or [])
-        lines.append({"label": remade["kind"], "chips": chips, "text": remade.get("year")})
-    if original:
-        on_steam = steam_released
-        if not on_steam and release.platform_obj is not None and release.platform_obj.name == "Steam":
-            # Added by hand, so its own store date is the DLC's or the collection's.
-            sold_as = [e.release for e in (*entry.dlc_copies, *entry.collections) if e.release.source == "steam"]
+        if not released and release.platform_obj is not None and release.platform_obj.name == "Steam":
+            # Added by hand, so its store date is the collection's.
+            sold_as = [e.release for e in entry.collections if e.release.source == "steam"]
             dates = [_extract_steam_meta((r.raw_data or {}).get("appdetails") or {})["released"] for r in sold_as]
-            on_steam = next((d for d in dates if d), "")
-        lines.append({"label": "On Steam", "chips": [], "text": on_steam})
+            released = next((d for d in dates if d), "")
+        here, year = _is_original(release, original), str(original.get("year") or "")
+        released = released or other or (year if here else "")
+        chips = [] if here else _platform_chips(db, original.get("platforms") or [])
+        lines = [
+            {"label": "Released", "chips": [], "text": released},
+            {"label": "Original platform", "chips": chips, "text": ""},
+            {"label": "Originally released", "chips": [], "text": "" if here and year in str(released) else year},
+        ]
     else:
-        lines.append({"label": "Released", "chips": [], "text": steam_released or igdb_year or other})
+        lines = [{"label": "Released", "chips": [], "text": released or igdb_year or other}]
     return {
         "lines": [line for line in lines if line["chips"] or line["text"]],
         "pending": bool(release.game.igdb_id) and "history" not in saved,
@@ -773,17 +816,18 @@ def _library_detail_context(db: Session, entry, current_user) -> dict:
             .all()
         )
 
-    # A DLC with a game entry of its own is listed as that game, not twice.
+    # A DLC that is a game in this collection is listed there, not twice.
     dlc_entries = (
         []
         if game.is_dlc
         else children(
             models.Game.parent_id == game.id,
             models.GameRelease.source == entry.release.source,
-            ~models.UserLibraryEntry.played_as.has(),
+            ~models.UserLibraryEntry.collections.any(models.UserLibraryEntry.id == entry.id),
         )
     )
     member_entries = children(models.UserLibraryEntry.collections.any(models.UserLibraryEntry.id == entry.id))
+    _label_same_names(db, [entry, *member_entries])
 
     appdetails = (entry.release.raw_data or {}).get("appdetails") or {}
     steam_meta = _extract_steam_meta(appdetails)
@@ -841,6 +885,7 @@ def _attach_parent_fallbacks(db: Session, entries, current_user=None) -> None:
 
     One batched query per data type — avoids N+1 across long lists."""
     _load_collections(db, entries)
+    _label_same_names(db, entries)
 
     def parent_of(e) -> int | None:
         return e.release.game.parent_id or (e.collections[0].release.game_id if e.collections else None)
@@ -1088,7 +1133,8 @@ def _build_lib_query(
     if view not in VIEW_OPTIONS:
         view = "default"
     if view == "default":
-        base_q = base_q.filter(models.Game.is_dlc == False)
+        # A DLC in a collection is one of its games (SEGA Mega Drive, Halo: MCC).
+        base_q = base_q.filter(or_(models.Game.is_dlc == False, models.UserLibraryEntry.collections.any()))
     elif view == "dlc":
         base_q = base_q.filter(models.Game.is_dlc == True)
     elif view == "collections":

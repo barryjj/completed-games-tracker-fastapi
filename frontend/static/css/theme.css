@@ -4441,7 +4441,11 @@ a.cgt-tool-stat--link:hover .cgt-tool-stat__label {
 .cgt-coll-cover { flex: none; width: 32px; height: 43px; object-fit: cover; border-radius: 3px; background-color: var(--ctp-surface0); }
 .cgt-coll-name { flex: 1; min-width: 0; }
 .cgt-coll-warn { color: var(--cgt-yellow-ink); }
+.cgt-coll-edit { display: flex; gap: .5rem; margin-top: .35rem; }
+.cgt-coll-edit[hidden] { display: none; }
+.cgt-coll-edit > .btn { flex: none; }
+.cgt-coll-pencil { flex: none; display: inline-flex; padding: .35rem; border: 0; border-radius: 4px; background: none; color: var(--ctp-subtext0); }
+.cgt-coll-pencil:hover, .cgt-coll-pencil[aria-expanded="true"] { color: var(--ctp-text); background: var(--ctp-surface0); }
 .cgt-coll-heading { margin: 1rem 0 .35rem; font-size: .7rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--ctp-subtext); }
-.cgt-coll-open { padding: .05rem .5rem; text-transform: none; letter-spacing: 0; }
 /* Holds rows of the details grid until IGDB answers, without being a cell. */
 .cgt-release-lines { display: contents; }

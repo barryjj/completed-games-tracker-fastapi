@@ -2,6 +2,7 @@
 """Collections: who is in which one, and adding the games in one (#153, #235)."""
 
 import datetime
+import html as html_lib
 import json
 import os
 import re
@@ -107,37 +108,31 @@ def dmc(db_session, user, fake_igdb):
 
 
 def offered(client, entry):
-    """What the popup lists: name -> (platform suggested, ticked, pick)."""
+    """What the popup lists: name -> (where it began, ticked, pick, row)."""
     html = client.get(f"/library/entries/{entry.id}/collection-games").text
     rows = {}
     for block in re.split(r'(?=<div class="cgt-coll-row" data-pick)', html.split("Something missing?")[0])[1:]:
-        pick = json.loads(re.search(r'data-pick="([^"]*)"', block).group(1).replace("&#34;", '"').replace("&#39;", "'"))
-        option = re.search(r'<option value="(\d+)">([^<]+)', block)
-        rows[pick["name"]] = (
-            option.group(2) if option else None,
-            "checked" in block.split("aria-label")[1].split(">")[0],
-            pick,
-            option and option.group(1),
-            block,
-        )
+        raw = re.search(r'data-pick="([^"]*)"', block).group(1)
+        pick = json.loads(html_lib.unescape(raw))
+        was = re.search(r'</span> <small class="text-secondary ms-1">([^<]*)', block)
+        rows[pick["name"]] = (was and was.group(1), "checked" in block.split("aria-label")[1].split(">")[0], pick, block)
     return html, rows
 
 
 def add(client, entry, *rows):
-    data = {"pick": [json.dumps(r[2]) for r in rows], "platform": [r[3] or "0" for r in rows]}
-    return client.post(f"/library/entries/{entry.id}/collection-games", data=data)
+    return client.post(f"/library/entries/{entry.id}/collection-games", data={"pick": [json.dumps(r[2]) for r in rows]})
 
 
 # --- what the popup offers ---
 
 
-def test_only_missing_games_are_offered_and_remasters_go_on_the_collections_platform(client, db_session, user, dmc):
+def test_only_missing_games_are_offered(client, db_session, user, dmc):
     have = own(db_session, user, DMC[2]["name"], igdb_id=222656)
     dmc.members.append(have)
     db_session.commit()
     html, rows = offered(client, dmc)
-    assert {n: r[:2] for n, r in rows.items()} == {"Devil May Cry": ("Steam", True), "Devil May Cry 2": ("Steam", True)}
-    assert "IGDB lists 3 games. You already have 1." in html and "2012 remaster" in html
+    assert {n: r[1] for n, r in rows.items()} == {"Devil May Cry": True, "Devil May Cry 2": True}
+    assert "IGDB lists 3 games. You already have 1." in html and "added to your library on" in html and "<select" not in html
     assert db_session.query(models.Game).count() == 2, "looking adds nothing"
 
 
@@ -145,15 +140,15 @@ def test_a_standalone_game_with_a_similar_name_is_not_the_one_in_the_collection(
     own(db_session, user, "Devil May Cry 3: Special Edition", source="steam", app="6550")
     fake_igdb.apps["6550"] = {20545}
     _, rows = offered(client, dmc)
-    platform, ticked, pick, _, block = rows[DMC[2]["name"]]
-    assert (platform, ticked, pick["entry_id"]) == ("Steam", True, None) and "You have" not in block
+    _, ticked, pick, block = rows[DMC[2]["name"]]
+    assert (ticked, pick["entry_id"]) == (True, None) and "You have" not in block
     assert ["6550"] in fake_igdb.asked, "it was checked, not missed"
 
 
 def test_when_igdb_cannot_say_the_row_notes_it_and_starts_unticked(client, db_session, user, dmc):
     own(db_session, user, "Devil May Cry 3: Special Edition", source="steam", app="6550")
     _, rows = offered(client, dmc)
-    _, ticked, pick, _, block = rows[DMC[2]["name"]]
+    _, ticked, pick, block = rows[DMC[2]["name"]]
     assert not ticked and pick["entry_id"] is None and "left alone" in block
     assert rows["Devil May Cry"][1], "only the doubtful one"
 
@@ -164,36 +159,40 @@ def test_the_same_steam_app_is_linked_not_copied(client, db_session, user, dmc, 
     _, rows = offered(client, dmc)
     assert rows["Devil May Cry"][2]["entry_id"] == mine.id
     before = db_session.query(models.UserLibraryEntry).count()
-    assert add(client, dmc, rows["Devil May Cry"]).json() == {"added": 0, "linked": 1, "moved": 0}
+    assert add(client, dmc, rows["Devil May Cry"]).json() == {"added": 0, "linked": 1, "dlc": 0, "new": []}
     db_session.expire_all()
     assert [m.id for m in dmc.members] == [mine.id] and db_session.query(models.UserLibraryEntry).count() == before
 
 
-def test_a_re_released_game_is_suggested_on_its_original_platform(client, db_session, user, fake_igdb):
-    fake_igdb.contents[1] = [
-        game(4598, "Contra", 0, 1987, (ARCADE, 0)),
-        game(4622, "Super Contra", 0, 1988, (ARCADE, 0), (STEAM_PC, 900)),
-        game(186207, "Contra", 11, 1988, (NES, 0)),
-        game(186208, "Contra", 11, 1988, (FAMICOM, 0)),
-    ]
-    contra = own(db_session, user, "Contra Anniversary Collection", source="steam", app="1", igdb_id=1, is_collection=True)
-    contra.members = [own(db_session, user, "Contra", p, igdb_id=186207) for p in ("NES", "Famicom", "Arcade")]
-    contra.members.append(own(db_session, user, "Probotector", "NES"))
-    db_session.commit()
-    html, rows = offered(client, contra)
-    assert {n: r[:2] for n, r in rows.items()} == {"Super Contra": ("Arcade", True)}
-    assert "You already have 3, plus 1 that IGDB doesn’t list." in html
-    # Each Contra takes its own year, though the library holds them as one game.
+CONTRA = [
+    game(4598, "Contra", 0, 1987, (ARCADE, 0)),
+    game(4622, "Super Contra", 0, 1988, (ARCADE, 0), (STEAM_PC, 900)),
+    game(186207, "Contra", 11, 1988, (NES, 0)),
+    game(186208, "Contra", 11, 1988, (FAMICOM, 0)),
+]
+
+
+def test_three_games_of_one_name_are_told_apart(client, db_session, user, fake_igdb):
+    fake_igdb.contents[1] = CONTRA
+    box = own(db_session, user, "Contra Anniversary Collection", source="steam", app="1", igdb_id=1, is_collection=True)
+    ids = [json.loads(p.replace("&#34;", '"')) for p in re.findall(r'data-pick="([^"]*)"', offered(client, box)[0])]
+    assert client.post(f"/library/entries/{box.id}/collection-games", data={"pick": [json.dumps(i) for i in ids[:3]]}).json()["added"] == 3
+    html, rows = offered(client, box)
+    assert "You already have 3." in html and [r[0] for r in rows.values()] == ["Famicom, 2001"]
+    add(client, box, rows["Contra"])
     db_session.expire_all()
-    versions = {m.release.platform: pages_common._release_version(m.release) for m in contra.members if m.title == "Contra"}
-    assert versions == {"Arcade": "1987 original", "NES": "1988 port", "Famicom": "1988 port"}
-    assert all(v in html for v in versions.values())
-
-
-def test_a_pc_game_in_a_steam_collection_is_on_steam(client, db_session, user, fake_igdb):
-    fake_igdb.contents[1] = [game(5, "Half-Life 2", 0, 2004, (STEAM_PC, 0), (PS3, 1100))]
-    box = own(db_session, user, "The Orange Box", igdb_id=1, is_collection=True)
-    assert offered(client, box)[1]["Half-Life 2"][0] == "Steam"
+    contras = [m for m in box.members if m.title == "Contra"]
+    assert len({m.release.game_id for m in contras}) == 3 and {m.release.platform for m in box.members} == {"Steam"}
+    offered(client, box)  # fills in where each one began
+    # Only the ones that look the same say which they are, everywhere they're listed.
+    for url in ("/library?view_mode=list", f"/library/entries/{box.id}/detail"):
+        page = client.get(url, headers={"HX-Request": "true"}).text
+        assert [page.count(f'ms-1">{p}</small>') for p in ("Arcade", "NES", "Famicom")] == [1, 1, 1], url
+    grid = client.get("/library?view_mode=grid_v", headers={"HX-Request": "true"}).text
+    assert "Contra (Steam), Famicom" in grid and "Super Contra (Steam)," not in grid
+    db_session.add(models.Completion(user_id=user.id, library_entry_id=contras[0].id, completed_at=datetime.date.today()))
+    db_session.commit()
+    assert 'ms-1">Arcade</small>' in client.get("/completions?view_mode=list", headers={"HX-Request": "true"}).text
 
 
 # --- adding ---
@@ -202,8 +201,11 @@ def test_a_pc_game_in_a_steam_collection_is_on_steam(client, db_session, user, f
 def test_adding_makes_one_entry_per_game_and_is_safe_to_repeat(client, db_session, user, dmc):
     _, rows = offered(client, dmc)
     picks = [rows["Devil May Cry"], rows["Devil May Cry 2"]]
-    assert add(client, dmc, *picks).json() == {"added": 2, "linked": 0, "moved": 0}
-    assert add(client, dmc, *picks).json() == {"added": 0, "linked": 2, "moved": 0}
+    done = add(client, dmc, *picks).json()
+    assert (done["added"], done["linked"], done["dlc"]) == (2, 0, 0)
+    db_session.expire_all()
+    assert set(done["new"]) <= {m.id for m in dmc.members} and len(done["new"]) == 2, "the ones to find art for"
+    assert add(client, dmc, *picks).json() == {"added": 0, "linked": 2, "dlc": 0, "new": []}
     db_session.expire_all()
     assert sorted((m.title, m.release.platform, m.release.game.igdb_id) for m in dmc.members) == [
         ("Devil May Cry", "Steam", 222654),
@@ -226,7 +228,7 @@ def test_each_copy_of_a_collection_has_its_own_games(client, db_session, user, d
 def test_a_game_can_be_in_two_collections_and_the_pane_links_both(client, db_session, user, fake_igdb):
     first, second = (own(db_session, user, t, is_collection=True) for t in ("Anniversary Collection", "Bigger Collection"))
     sorrow = own(db_session, user, "Dawn of Sorrow", "NES", igdb_id=7)
-    pick = (None, True, {"entry_id": sorrow.id}, None)
+    pick = (None, True, {"entry_id": sorrow.id})
     for copy in (first, second):
         assert add(client, copy, pick).status_code == 200
     pane = client.get(f"/library/entries/{sorrow.id}/detail").text
@@ -236,10 +238,10 @@ def test_a_game_can_be_in_two_collections_and_the_pane_links_both(client, db_ses
     assert "Games in this collection" not in pane
 
 
-@pytest.mark.parametrize("bad", ["{", "[]", '{"igdb_id": 222654, "name": "x"}', '{"entry_id": 999999}'])
+@pytest.mark.parametrize("bad", ["{", "[]", '{"igdb_id": 222654}', '{"entry_id": 999999}'])
 def test_a_bad_pick_adds_nothing_at_all(client, db_session, user, dmc, bad):
     good = offered(client, dmc)[1]["Devil May Cry"]
-    data = {"pick": [json.dumps(good[2]), bad], "platform": [good[3], "0"]}
+    data = {"pick": [json.dumps(good[2]), bad]}
     assert client.post(f"/library/entries/{dmc.id}/collection-games", data=data).status_code == 400
     db_session.expire_all()
     assert dmc.members == [] and db_session.query(models.Game).count() == 1
@@ -267,7 +269,7 @@ def test_another_users_collection_is_out_of_reach(client, db_session, user, dmc)
     client.cookies.clear()
     _signup_and_login(client, "someone", "else")
     assert client.get(f"/library/entries/{dmc.id}/collection-games").status_code == 404
-    assert client.post(f"/library/entries/{dmc.id}/collection-games", data={"pick": "{}", "platform": "0"}).status_code == 404
+    assert client.post(f"/library/entries/{dmc.id}/collection-games", data={"pick": "{}"}).status_code == 404
 
 
 # --- the pane and the forms ---
@@ -276,7 +278,7 @@ def test_another_users_collection_is_out_of_reach(client, db_session, user, dmc)
 def test_dlc_and_the_games_in_a_collection_are_separate_lists(client, db_session, user, dmc):
     own(db_session, user, "Theme Stylish!", source="steam", app="9", is_dlc=True, parent_id=dmc.release.game_id)
     pane = client.get(f"/library/entries/{dmc.id}/detail").text
-    assert "Games in this collection <" not in pane and "Add games in this collection</a>" in pane, "empty box left out, menu item stays"
+    assert "Games in this collection <" not in pane and "Import games from IGDB</a>" in pane, "empty box left out, menu item stays"
     dmc.members.append(own(db_session, user, "Devil May Cry", igdb_id=222654))
     db_session.commit()
     pane = client.get(f"/library/entries/{dmc.id}/detail").text
@@ -429,46 +431,66 @@ ARIA_PORT = later(game(101, "Castlevania: Aria of Sorrow", 11, 2021, (STEAM_PC, 
 def test_a_new_port_of_an_old_game_is_the_old_game(client, db_session, user, platforms, fake_igdb):
     fake_igdb.contents[1] = [ARIA_PORT, game(102, "Haunted Castle Revisited", 8, 2024, (STEAM_PC, 7000))]
     box = own(db_session, user, "Castlevania Advance Collection", igdb_id=1, is_collection=True)
-    html, rows = offered(client, box)
-    assert {n: r[0] for n, r in rows.items()} == {"Castlevania: Aria of Sorrow": "GBA", "Haunted Castle Revisited": "Steam"}
-    assert rows["Castlevania: Aria of Sorrow"][2]["igdb_id"] == 100, "the GBA game's own page, not the port's"
-    add(client, box, rows["Castlevania: Aria of Sorrow"])
+    aria = offered(client, box)[1]["Castlevania: Aria of Sorrow"]
+    assert aria[0] == "GBA, 2001" and aria[2]["igdb_id"] == 100, "the GBA game's own page, not the port's"
+    add(client, box, aria)
+    db_session.expire_all()
+    assert box.members[0].release.platform == "Steam", "it's owned and played there"
     assert "You already have 1" in offered(client, box)[0]
 
 
-@pytest.mark.parametrize(
-    ("g", "expected"),
-    [
-        (game(1, "Castlevania", 0, 1986, (FDS, 0), (NES, 200), (STEAM_PC, 9000)), "NES"),
-        (game(1, "Akumajou Special", 0, 1990, (FAMICOM, 0)), "Famicom"),
-        (game(1, "Halo 3", 0, 2007, (X360, 0), (STEAM_PC, 4600)), "Steam"),
-        (game(1, "King's Quest V", 0, 1990, (DOS, 0), (NES, 700)), "Steam"),
-        (game(1, "The Bard's Tale", 0, 1985, (APPLE, 0), (DOS, 700)), "Steam"),
-        (game(1, "Street Fighter II", 0, 1991, (ARCADE, 0), (SNES, 400)), "Arcade"),
-        (DMC[0], "Steam"),
-    ],
-)
-def test_the_platform_is_what_the_version_was_built_for(client, db_session, user, platforms, g, expected):
-    box = own(db_session, user, "Box", is_collection=True)
-    assert pages_collections._suggest(db_session, g, box.release)[0].display_title == expected
+def test_an_older_copy_is_left_alone(client, db_session, user, platforms, fake_igdb):
+    """Finished on the GBA years before the collection was bought."""
+    fake_igdb.contents[1] = [ARIA_PORT]
+    old = own(db_session, user, "Castlevania: Aria of Sorrow", "GBA", igdb_id=100)
+    done = models.Completion(user_id=user.id, library_entry_id=old.id, completed_at=datetime.date(2007, 3, 1))
+    db_session.add(done)
+    box = own(db_session, user, "Castlevania Advance Collection", igdb_id=1, is_collection=True)
+    _, rows = offered(client, box)
+    assert rows["Castlevania: Aria of Sorrow"][2]["entry_id"] is None
+    add(client, box, rows["Castlevania: Aria of Sorrow"])
+    db_session.expire_all()
+    (new,) = box.members
+    assert new.release.game_id == old.release.game_id and old.completions == [done] and new.completions == []
 
 
-def test_one_console_for_the_whole_list_beats_where_each_game_began(client, db_session, user, platforms, fake_igdb):
+def test_the_console_a_whole_collection_is_from(client, db_session, user, platforms, fake_igdb):
     fake_igdb.contents[1] = [
-        game(10, "Golden Axe", 0, 1989, (ARCADE, 0), (GENESIS, 200), (STEAM_PC, 8000)),
+        game(10, "Golden Axe", 0, 1989, (ARCADE, 0), (GENESIS, 400), (STEAM_PC, 8000)),
         game(11, "ToeJam & Earl", 0, 1991, (GENESIS, 0), (STEAM_PC, 8000)),
     ]
     sega = own(db_session, user, "SEGA Mega Drive & Genesis Classics", igdb_id=1, is_collection=True)
-    assert {r[0] for r in offered(client, sega)[1].values()} == {"Genesis"}
+    _, rows = offered(client, sega)
+    assert {n: r[0] for n, r in rows.items()} == {"Golden Axe": "Genesis, 2002", "ToeJam & Earl": "Genesis, 2001"}
+    add(client, sega, *rows.values())
+    db_session.expire_all()
+    assert {m.release.raw_data["igdb"]["played_on"] for m in sega.members} == {GENESIS}
 
 
-def test_history_tells_a_remaster_from_the_original():
+def test_a_name_changed_with_the_pencil(client, db_session, user, dmc):
+    row = offered(client, dmc)[1]["Devil May Cry"]
+    add(client, dmc, (*row[:2], {**row[2], "shown": "DMC 1"}))
+    db_session.expire_all()
+    (made,) = dmc.members
+    assert (made.title, made.release.game.title) == ("DMC 1", "Devil May Cry")
+
+
+def test_a_version_on_an_old_system_has_its_own_date():
+    arcade = game(1, "Contra", 0, 1987, (ARCADE, 0))
+    nes = later(game(2, "Contra", 11, 1988, (NES, 300)), 1, arcade)
+    assert igdb.history(nes["versions"])["original"]["platforms"] == [NES]
+    sf2 = game(3, "Street Fighter II", 0, 1991, (ARCADE, 0))
+    turbo = later(game(4, "Super Street Fighter II Turbo", 10, 1994, (ARCADE, 1100)), 3, sf2)
+    assert igdb.history(turbo["versions"])["original"]["year"] == igdb.history([sf2])["original"]["year"] + 3
+    # A "remake" made for the system the whole collection is from is its own game.
+    beans = later(game(6, "Dr. Robotnik's Mean Bean Machine", 8, 1993, (NES, 800)), 5, game(5, "Puyo Puyo", 0, 1991, (FAMICOM, 0)))
+    assert igdb.history(beans["versions"], NES) == {"original": {"platforms": [NES], "year": 2003}}
+
+
+def test_a_remaster_goes_back_to_the_first_game():
     dmc3 = game(3, "Devil May Cry 3", 0, 2005, (PS2, 0))
     hd = later(game(222656, DMC[2]["name"], 9, 2012, (PS3, 2600), (X360, 2600), (STEAM_PC, 4800)), 3, dmc3)
-    past = igdb.history(hd["versions"])
-    assert past["original"]["platforms"] == [PS2]
-    assert past["remade"]["kind"] == "Remastered" and past["remade"]["platforms"] == [PS3, X360]
-    assert "remade" not in igdb.history(ARIA_PORT["versions"])
+    assert igdb.history(hd["versions"])["original"]["platforms"] == [PS2]
 
 
 # --- games sold as DLC ---
@@ -498,53 +520,94 @@ def halo(db_session, user, platforms, fake_igdb):
     return mcc
 
 
-def test_a_game_sold_as_dlc_gets_its_own_entry_and_the_completion(client, db_session, user, halo):
+def test_a_game_sold_as_dlc_is_both(client, db_session, user, halo):
     html, rows = offered(client, halo)
-    assert "Its completion (Jun 22, 2021) will move to this game." in rows["Halo 3"][4]
-    assert rows["Halo 4"][2]["dlc_entry_id"] is None
-    assert halo.dlc.completions, "looking moves nothing"
-    assert add(client, halo, rows["Halo 3"]).json() == {"added": 1, "linked": 0, "moved": 1}
+    assert "You own it as DLC. It goes in the collection as a game, and nothing is copied." in html and "The rest are" in html
+    assert rows["Halo 3"][2]["entry_id"] == halo.dlc.id and rows["Halo 4"][2]["entry_id"] is None
+    before = db_session.query(models.UserLibraryEntry).count()
+    assert add(client, halo, rows["Halo 3"]).json() == {"added": 0, "linked": 0, "dlc": 1, "new": []}
     db_session.expire_all()
-    (new,) = halo.members
-    assert new.id != halo.dlc.id and halo.dlc.played_as is new and new.release.platform == "Steam"
-    assert [c.completed_at.year for c in new.completions] == [2021] and halo.dlc.completions == []
-    assert halo.waiting.library_entry_id == new.id, "the import row follows"
-    assert len(halo.pack.completions) == 1, "a DLC that isn't a game keeps its own"
+    dlc = halo.dlc
+    assert halo.members == [dlc] and db_session.query(models.UserLibraryEntry).count() == before
+    assert dlc.release.game.is_dlc and dlc.release.game.parent_id == halo.release.game_id and dlc.release.game.igdb_id == 987
+    assert len(dlc.completions) == 1 and halo.waiting.library_entry_id == dlc.id
     assert "You already have 1." in offered(client, halo)[0]
 
-    pane = client.get(f"/library/entries/{halo.id}/detail").text
-    games, dlc = pane.split("Games in this collection <")[1].split(">DLC <")
-    assert "Halo 3" in games and f"/library/entries/{halo.dlc.id}/detail" not in dlc and "Multiplayer" in dlc
-    assert f"/library/entries/{new.id}/detail" in client.get(f"/library/entries/{halo.dlc.id}/detail").text
-    assert "Owned as" in client.get(f"/library/entries/{new.id}/detail").text
+    # One list each in the pane; in the library it sits with the games.
+    games, extras = client.get(f"/library/entries/{halo.id}/detail").text.split("Games in this collection <")[1].split(">DLC <")
+    assert "Halo 3" in games and f"/library/entries/{dlc.id}/detail" not in extras and "Multiplayer" in extras
+    listed = client.get("/library", headers={"HX-Request": "true"}).text
+    assert f'id="library-entry-{dlc.id}"' in listed and f'id="library-entry-{halo.pack.id}"' not in listed
+    row = listed.split(f'id="library-entry-{dlc.id}"')[1].split("</tr>")[0]
+    assert ">DLC<" in row and ">In collection<" in row
+    assert f'id="library-entry-{dlc.id}"' in client.get("/library?view=dlc", headers={"HX-Request": "true"}).text
+    pane = client.get(f"/library/entries/{dlc.id}/detail").text
+    assert "<dt>Collection</dt>" in pane and "<dt>Base Game</dt>" not in pane
 
 
-def test_completions_cannot_go_on_a_dlc_that_has_its_game(client, db_session, user, halo):
-    add(client, halo, offered(client, halo)[1]["Halo 3"])
+def test_editing_a_dlc_keeps_it_in_its_collection(client, db_session, user, halo):
+    halo.members.append(halo.dlc)
+    db_session.commit()
+    data = {"title": "Halo 3", "is_dlc": "true", "parent_game_id": halo.release_id}
+    assert client.patch(f"/library/entries/{halo.dlc.id}", data=data).status_code == 200
     db_session.expire_all()
-    new = halo.dlc.played_as
-    r = client.post("/completions/log", data={"library_entry_id": halo.dlc.id, "completed_at": "2025-01-02"})
-    assert r.status_code == 200
-    db_session.expire_all()
-    assert len(new.completions) == 2 and halo.dlc.completions == []
-    found = client.get("/completions/games/search?q=halo", headers={"HX-Request": "true"}).text
-    assert f"{new.id}" in found and f"({halo.dlc.id}," not in found
-    steam = halo.release.platform_id
-    assert importer._best_matching_entry(db_session, user.id, "Halo 3", steam).id == new.id
-    # Any other DLC still takes them.
-    client.post("/completions/log", data={"library_entry_id": halo.pack.id, "completed_at": "2025-01-02"})
-    db_session.expire_all()
-    assert len(halo.pack.completions) == 2
+    assert halo.members == [halo.dlc]
 
 
 def test_the_dlc_must_belong_to_this_collection(client, db_session, user, halo):
     other = own(db_session, user, "Elsewhere", source="steam", app="3", is_dlc=True)
     row = offered(client, halo)[1]["Halo 4"]
     for wrong in (other.id, halo.id, 999999):
-        bad = (*row[:2], {**row[2], "dlc_entry_id": wrong}, row[3])
-        assert add(client, halo, bad).status_code == 400
+        assert add(client, halo, (*row[:2], {**row[2], "entry_id": wrong})).status_code == 400
     db_session.expire_all()
     assert halo.members == []
+
+
+def test_a_match_another_game_already_has(client, db_session, user, halo):
+    """The DLC still goes in, and both are that IGDB game."""
+    xbox = own(db_session, user, "Halo 3", "Xbox 360", igdb_id=987)
+    assert add(client, halo, offered(client, halo)[1]["Halo 3"]).json()["dlc"] == 1
+    db_session.expire_all()
+    assert halo.members == [halo.dlc] and halo.dlc.release.game.igdb_id == xbox.release.game.igdb_id == 987
+
+
+def test_each_collection_has_its_own_copy(client, db_session, user, halo, fake_igdb):
+    """Final Fight is DLC of one Capcom collection and part of another."""
+    add(client, halo, offered(client, halo)[1]["Halo 3"])
+    fake_igdb.contents[8] = fake_igdb.contents[7]
+    boxes = [
+        own(db_session, user, f"Halo Box {n}", source="steam", app=f"{n}", igdb_id=8 if n == 1 else 9, is_collection=True) for n in (1, 2)
+    ]
+    fake_igdb.contents[9] = fake_igdb.contents[7]
+    copies = [halo.dlc]
+    for box in boxes:
+        row = offered(client, box)[1]["Halo 3"]
+        assert row[2].get("entry_id") is None, "not the DLC, nor the other box's"
+        done = add(client, box, row).json()
+        assert (done["added"], done["linked"], done["dlc"]) == (1, 0, 0)
+        db_session.expire_all()
+        copies += box.members
+    assert len({c.id for c in copies}) == 3 and {c.release.game.igdb_id for c in copies} == {987}
+    assert [c.release.game.is_dlc for c in copies] == [True, False, False]
+    assert halo.members == [halo.dlc] and all(len(c.collections) == 1 for c in copies)
+
+
+def test_a_game_in_no_collection_is_still_used(client, db_session, user, halo, fake_igdb):
+    mine = own(db_session, user, "Halo 4", igdb_id=989)
+    box = own(db_session, user, "Halo Box", source="steam", app="1", igdb_id=8, is_collection=True)
+    fake_igdb.contents[8] = fake_igdb.contents[7]
+    assert add(client, box, offered(client, box)[1]["Halo 4"]).json()["linked"] == 1
+    db_session.expire_all()
+    assert box.members == [mine]
+
+
+def test_leftover_dlc_is_not_the_game(client, db_session, user, platforms, fake_igdb):
+    box = own(db_session, user, "Homeworld Remastered Collection", source="steam", app="244160", igdb_id=8, is_collection=True)
+    dlc_of(db_session, user, box, "Homeworld Remastered Campaign w/ BONUS Homeworld Classic Edition", "255550")
+    dlc_of(db_session, user, box, "Homeworld 2 Remastered Campaign w/ BONUS Homeworld 2 Classic Edition", "255551")
+    fake_igdb.contents[8] = [game(749, "Homeworld", 0, 1999, (STEAM_PC, 0)), game(750, "Homeworld 2", 0, 2003, (STEAM_PC, 0))]
+    html, rows = offered(client, box)
+    assert [r[2]["entry_id"] for r in rows.values()] == [None, None] and "as DLC" not in html
 
 
 def test_names_that_differ_a_little_are_matched_only_when_nothing_else_fits(client, db_session, user, platforms, fake_igdb):
@@ -554,6 +617,11 @@ def test_names_that_differ_a_little_are_matched_only_when_nothing_else_fits(clie
     theirs = ("Sonic the Hedgehog 3 & Knuckles", "Altered Beast", "Golden Axe", "Sonic the Hedgehog")
     listed = [pages_collections.Listed(n, []) for n in theirs]
     assert pages_collections._sold_as_dlc(user, listed, dlc) == {0: dlc[0], 1: dlc[1]}
+    # A much longer name only counts when most of the others matched.
+    long = dlc_of(db_session, user, box, "Landstalker: The Treasures of King Nole", "60")
+    listed = [pages_collections.Listed(n, []) for n in ("Altered Beast", "Golden Axe II", "Landstalker")]
+    assert pages_collections._sold_as_dlc(user, listed, [*dlc, long])[2] is long
+    assert pages_collections._sold_as_dlc(user, listed[2:], [long]) == {}
 
 
 def test_a_collection_listed_as_dlc_finds_the_arcade_originals(client, db_session, user, platforms, fake_igdb, monkeypatch):
@@ -562,14 +630,29 @@ def test_a_collection_listed_as_dlc_finds_the_arcade_originals(client, db_sessio
     commando = dlc_of(db_session, user, stadium, "Capcom Arcade Stadium：CAPTAIN COMMANDO", "4")
     mystery = dlc_of(db_session, user, stadium, "Capcom Arcade Stadium：GAN SUMOKU", "5")
     arcade = game(500, "Captain Commando", 0, 1991, (ARCADE, 0), (SNES, 1200))
-    monkeypatch.setattr(igdb, "games_sold_as_dlc", lambda c, s, i: [(900, "Captain Commando", arcade), (901, "Gan Sumoku", None)])
+    strider = {**arcade, "id": 502, "name": "Strider"}
+    sold = [(900, "Captain Commando", arcade), (901, "Gan Sumoku", None), (902, "Strider", strider)]
+    monkeypatch.setattr(igdb, "games_sold_as_dlc", lambda *a: sold)
     html, rows = offered(client, stadium)
-    assert rows["Captain Commando"][0] == "Arcade" and rows["Captain Commando"][2]["dlc_entry_id"] == commando.id
-    assert 'data-coll-find="Gan Sumoku"' in html and f'data-dlc="{mystery.id}"' in html
-    # What the search result for it brings back.
+    assert {n: (r[0], r[2]["entry_id"]) for n, r in rows.items()} == {
+        "Captain Commando": ("Arcade, 2001", commando.id),
+        "GAN SUMOKU": (None, mystery.id),
+    }, "a DLC they don't own isn't offered"
+    assert "Not matched to an original game" in rows["GAN SUMOKU"][3] and "You own these as DLC" in html
+    assert add(client, stadium, *rows.values()).json() == {"added": 0, "linked": 0, "dlc": 2, "new": []}
+    db_session.expire_all()
+    assert {m.title for m in stadium.members} == {"Captain Commando", "GAN SUMOKU"}
+    assert commando.release.game.title == "Capcom Arcade Stadium：CAPTAIN COMMANDO", "Steam's own name is kept"
+    bees = dlc_of(db_session, user, stadium, "Capcom Arcade Stadium：SAVAGE BEES - The Swarm -", "6")
+    row = pages_collections.Row(name="Exed Exes", igdb_id=42)
+    pages_collections._from_dlc(row, bees, stadium)
+    assert row.name == "SAVAGE BEES: The Swarm", "not another region's name for it"
+    # What another match for one brings back.
+    stadium.members = []
+    db_session.commit()
     fake_igdb.contents[0] = [game(501, "Gun.Smoke", 0, 1985, (ARCADE, 0))]
     row = client.get(f"/library/entries/{stadium.id}/collection-games/row?igdb_id=501&dlc_entry_id={mystery.id}").text
-    assert f"&#34;dlc_entry_id&#34;: {mystery.id}" in row and "You have this as DLC" in row
+    assert f"&#34;entry_id&#34;: {mystery.id}" in row and "Gun.Smoke" in row
 
 
 def test_reading_a_collections_dlc_from_igdb(monkeypatch):
@@ -612,14 +695,14 @@ def test_release_lines(client, db_session, user, platforms):
     box.release.raw_data = {"appdetails": {"release_date": {"date": "Mar 13, 2018"}}}
     hd = own(db_session, user, "Devil May Cry 3", igdb_id=222656)
     box.members.append(hd)
-    past = {"original": {"platforms": [PS2, DOS], "year": 2005}, "remade": {"kind": "Remastered", "platforms": [PS3, X360], "year": 2012}}
+    past = {"original": {"platforms": [PS2], "year": 2005}}
     hd.release.raw_data = {"igdb": {"year": 2012, "history": past}}
     plain = own(db_session, user, "Unknown to IGDB", source="steam", app="2")
     plain.release.raw_data = {"appdetails": {"release_date": {"date": "Jan 5, 2020"}}}
     done = models.Completion(user_id=user.id, library_entry_id=hd.id, completed_at=datetime.date(2018, 3, 1))
     db_session.add(done)
     db_session.commit()
-    expected = ["Original release PS2 PC", "Release year 2005", "Remastered 2012 PS3 Xbox 360", "On Steam March 13, 2018"]
+    expected = ["Released March 13, 2018", "Original platform PS2", "Originally released 2005"]
     for url in (f"/library/entries/{hd.id}/detail", f"/completions/{done.id}/detail"):
         html = client.get(url).text
         assert lines(html) == expected and "release-lines" not in html.replace("cgt-release-lines", "")
@@ -627,14 +710,31 @@ def test_release_lines(client, db_session, user, platforms):
     assert lines(client.get(f"/library/entries/{box.id}/detail").text) == ["Released March 13, 2018"]
 
 
+def test_a_copy_on_the_original_system_does_not_name_it_again(client, db_session, user, platforms):
+    past = {"original": {"platforms": [NES], "year": 1987}}
+    nes, steam = own(db_session, user, "Castlevania", "NES", igdb_id=1), own(db_session, user, "Castlevania", igdb_id=1)
+    pc = own(db_session, user, "Half-Life", igdb_id=2)
+    for entry, history in ((nes, past), (steam, past), (pc, {"original": {"platforms": [STEAM_PC], "year": 1998}})):
+        entry.release.raw_data = {"igdb": {"history": history}}
+    db_session.commit()
+    shown = [lines(client.get(f"/library/entries/{e.id}/detail").text) for e in (nes, steam, pc)]
+    assert shown == [["Released 1987"], ["Original platform NES", "Originally released 1987"], ["Released 1998"]]
+    dates = {"Nov 8, 1998": ["Released November 8, 1998"], "Nov 8, 2010": ["Released November 8, 2010", "Originally released 1998"]}
+    for date, expected in dates.items():
+        history = {"original": {"platforms": [STEAM_PC], "year": 1998}}
+        pc.release.raw_data = {"igdb": {"history": history}, "appdetails": {"release_date": {"date": date}}}
+        db_session.commit()
+        assert lines(client.get(f"/library/entries/{pc.id}/detail").text) == expected
+
+
 def test_history_is_asked_for_once(client, db_session, user, platforms, monkeypatch):
     entry = own(db_session, user, "Halo 3", igdb_id=987)
     asked = []
     past = {"original": {"platforms": [X360], "year": 2007}}
-    monkeypatch.setattr(igdb, "histories", lambda c, s, ids: asked.append(ids) or {987: past})
+    monkeypatch.setattr(igdb, "histories", lambda c, s, ids, on: asked.append(ids) or {987: past})
     url = f"/library/entries/{entry.id}/release-lines"
     assert f'hx-get="{url}"' in client.get(f"/library/entries/{entry.id}/detail").text
-    assert lines(client.get(url).text) == ["Original release Xbox 360", "Release year 2007"]
+    assert lines(client.get(url).text) == ["Original platform Xbox 360", "Originally released 2007"]
     client.get(url)
     assert asked == [[987]]
     assert url not in client.get(f"/library/entries/{entry.id}/detail").text
@@ -642,6 +742,10 @@ def test_history_is_asked_for_once(client, db_session, user, platforms, monkeypa
 
 def test_new_games_are_saved_in_a_few_requests(client, db_session, user, monkeypatch):
     entries = [own(db_session, user, f"Game {i}", igdb_id=i) for i in (1, 2, 3)]
+    older = own(db_session, user, "Game 1", "NES", igdb_id=1)  # another copy of one of them has its cover already
+    cover = {"artwork_type": "cover_v", "source": "igdb", "url": "x"}
+    db_session.add(models.GameArtwork(release_id=older.release_id, game_id=older.release.game_id, **cover))
+    db_session.commit()
     sent = []
 
     def post(url, content, **kwargs):
@@ -770,20 +874,28 @@ def test_search_lists_a_collection_you_have_once(client, db_session, user, gow):
     assert "igdb_id=5001" not in client.get(f"{url}/search?q=god of war").text
 
 
-def test_only_games_go_in_collections(client, db_session, user, gow):
+def test_what_can_go_in_a_collection(client, db_session, user, gow):
     box = own(db_session, user, "Box", platform="PS3", is_collection=True)
-    dlc = own(db_session, user, "Pack", platform="PS3", is_dlc=True)
     good = picks(client.get(f"/library/entries/{gow.id}/in-collections").text)["God of War Collection"]
-    for wrong in (box, dlc):
-        assert client.get(f"/library/entries/{wrong.id}/in-collections").status_code == 404
-        assert put(client, wrong, good).status_code == 404
-        assert "Put in a collection" not in client.get(f"/library/entries/{wrong.id}/detail").text
+    assert client.get(f"/library/entries/{box.id}/in-collections").status_code == 404 and put(client, box, good).status_code == 404
+    assert "Put in a collection" not in client.get(f"/library/entries/{box.id}/detail").text
     assert "Put in a collection" in client.get(f"/library/entries/{gow.id}/detail").text
-    for bad in (gow.id, dlc.id, 99999):
+    pack = own(db_session, user, "Pack", platform="PS3", is_dlc=True)
+    for bad in (gow.id, pack.id, 99999):
         assert put(client, gow, good, ({"entry_id": bad, "name": "x"}, [], "")).status_code == 400
     assert put(client, gow).status_code == 400
     db_session.expire_all()
     assert gow.collections == [], "one bad pick saves none of them"
+
+
+def test_a_dlc_that_is_a_game_is_offered_its_base_game(client, db_session, user, fake_igdb):
+    base = own(db_session, user, "Tower and Sword of Succubus", source="steam", app="1327080")
+    hunter = dlc_of(db_session, user, base, "Succubus Hunter", "1404680")
+    row = picks(client.get(f"/library/entries/{hunter.id}/in-collections").text)["Tower and Sword of Succubus"]
+    assert row[0]["entry_id"] == base.id and "Put in a collection" in client.get(f"/library/entries/{hunter.id}/detail").text
+    assert put(client, hunter, row).json() == {"created": 0, "added": 1, "removed": 0}
+    db_session.expire_all()
+    assert base.members == [hunter] and hunter.release.game.is_dlc and base.release.game.is_collection
 
 
 def test_asking_igdb_which_collections_hold_a_game(monkeypatch):
@@ -802,3 +914,50 @@ def test_asking_igdb_which_collections_hold_a_game(monkeypatch):
     monkeypatch.setattr(igdb.httpx, "post", post)
     assert [g["name"] for g in igdb.collections_with("c", "s", 1)] == ["Box"]
     assert "id = 1 | (parent_game = 1 & game_type = (10,11))" in sent[0] and "id = (5,6)" in sent[1]
+
+
+def test_games_with_one_name_on_one_platform_show_the_year(db_session, user):
+    def released(title, year, platform="Steam", dlc=False):
+        entry = own(db_session, user, title, platform)
+        entry.release.game.is_dlc = dlc
+        entry.release.raw_data = {"appdetails": {"release_date": {"date": f"May 4, {year}"}}} if year else {}
+        db_session.commit()
+        return entry
+
+    def shown(*entries):
+        pages_common._label_same_names(db_session, list(entries))
+        return [e.same_name for e in entries]
+
+    assert shown(released("Prey", 2006), released("PREY", 2017)) == ["2006", "2017"]
+    assert shown(released("Contra", 1988, "NES"), released("Contra", 2019)) == ["", ""], "two platforms"
+    assert shown(released("Civilization IV", 2006), released("Civilization IV", 2006)) == ["", ""], "the year says nothing"
+    assert shown(released("GTA III", 2008), released("GTA III", None)) == ["2008", ""]
+
+    game, extra = released("Shadow Dancer", 1991), released("Shadow Dancer", 2012, dlc=True)
+    assert shown(game, extra) == ["", ""], "plain DLC isn't a game"
+    extra.collections.append(released("Classics", 2010))
+    db_session.commit()
+    assert shown(game, extra) == ["1991", "2012"]
+
+
+def test_both_panes_say_a_game_is_in_a_collection(client, db_session, user):
+    entry = own(db_session, user, "ToeJam & Earl")
+    done = models.Completion(user_id=user.id, library_entry_id=entry.id, completed_at=datetime.date(2026, 5, 31))
+    db_session.add(done)
+    db_session.commit()
+    panes = (f"/library/entries/{entry.id}/detail", f"/completions/{done.id}/detail")
+    tag = '<span class="tag-badge tag-in-collection">In collection</span>'
+    assert [client.get(url).text.count(tag) for url in panes] == [0, 0]
+    entry.collections.append(own(db_session, user, "SEGA Classics", is_collection=True))
+    db_session.commit()
+    assert [client.get(url).text.count(tag) for url in panes] == [1, 1]
+
+
+def test_rows_without_a_wide_cover_keep_their_height(client, db_session, user):
+    box = own(db_session, user, "Dominus", is_collection=True)
+    bare = own(db_session, user, "Haunted Castle")
+    bare.collections.append(box)
+    db_session.commit()
+    pane = client.get(f"/library/entries/{box.id}/detail").text
+    assert f'<span class="cgt-list-row-thumb cgt-list-row-thumb--empty" data-thumb="{bare.id}">' in pane
+    assert "Import from IGDB" not in pane and "Import games from IGDB</a>" in pane

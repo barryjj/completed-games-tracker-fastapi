@@ -487,7 +487,6 @@ def save_igdb_cover(
     else:
         art = models.GameArtwork(
             release_id=release.id,
-            game_id=release.game_id,
             artwork_type="cover_v",
             source="igdb",
             url=url,
@@ -635,7 +634,9 @@ def save_igdb_metadata(
     if details is None:
         details = fetch_game_details(client_id, client_secret, igdb_game_id)
         if details:
-            details["history"] = histories(client_id, client_secret, [igdb_game_id]).get(igdb_game_id)
+            played_on = ((release.raw_data or {}).get("igdb") or {}).get("played_on")
+            on = {igdb_game_id: played_on} if played_on else {}
+            details["history"] = histories(client_id, client_secret, [igdb_game_id], on).get(igdb_game_id)
     if not details:
         return
 
@@ -842,20 +843,28 @@ def as_played(versions: list[dict]) -> list[dict]:
     return versions[-1:]
 
 
-def history(versions: list[dict]) -> dict:
-    """When and where a game first came out, and when this version was remade."""
-    platforms, year = first_release(versions[-1])
-    out: dict = {"original": {"platforms": platforms[:3], "year": year}}
-    remade = next((v for v in versions[:-1] if v["game_type"] in (_REMAKE, _REMASTER)), None)
-    if remade:
-        platforms, year = first_release(remade)
-        out["remade"] = {"kind": "Remade" if remade["game_type"] == _REMAKE else "Remastered", "platforms": platforms[:3], "year": year}
-    return out
+def history(versions: list[dict], on: int | None = None) -> dict:
+    """When and where the version played first came out.
+
+    A port or a new edition on an old system is its own version: the NES Contra
+    is from 1988, whatever came before it in arcades. `on` is the system played
+    when IGDB has several on one page, and a game made for it is its own version
+    too: Mean Bean Machine is a Genesis game, not a remade Puyo Puyo.
+    """
+    played, first = versions[0], versions[-1]
+    reissued = played["game_type"] in _REISSUED and set(first_release(played)[0]) & OLD_PLATFORMS.keys()
+    if reissued or on in first_release(played)[0]:
+        first = played
+    platforms, year = first_release(first)
+    there = next((date for pid, date in first["platforms"] if pid == on), None)
+    if there:
+        platforms, year = [int(on or 0)], datetime.datetime.fromtimestamp(there, tz=datetime.UTC).year
+    return {"original": {"platforms": platforms[:3], "year": year}}
 
 
-def histories(client_id: str, client_secret: str, ids: list[int]) -> dict[int, dict]:
-    """history() by IGDB id; {} for one IGDB no longer has."""
-    found = {g["id"]: history(g["versions"]) for g in games_by_id(client_id, client_secret, ids)}
+def histories(client_id: str, client_secret: str, ids: list[int], on: dict[int, int] | None = None) -> dict[int, dict]:
+    """history() by IGDB id; {} for one IGDB no longer has. `on`: see history()."""
+    found = {g["id"]: history(g["versions"], (on or {}).get(g["id"])) for g in games_by_id(client_id, client_secret, ids)}
     return {i: found.get(i, {}) for i in ids}
 
 
@@ -947,7 +956,8 @@ def save_new_games(db, games: "list[tuple[models.UserLibraryEntry, int]]", clien
     """Cover and details for many games at once: a collection can add 58."""
     ids = [i for _, i in games]
     found = {g["id"]: _details(g) for g in _fetch_details(client_id, client_secret, ids) if g.get("id")}
-    past = histories(client_id, client_secret, ids)
+    on = {i: p for e, i in games if (p := ((e.release.raw_data or {}).get("igdb") or {}).get("played_on"))}
+    past = histories(client_id, client_secret, ids, on)
     for entry, igdb_id in games:
         details = found.get(igdb_id)
         if not details:

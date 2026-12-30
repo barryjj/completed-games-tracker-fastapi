@@ -1,16 +1,16 @@
-"""Adding the games in a collection (#153, #235).
+"""The games in a collection (#153, #235).
 
-IGDB's list of what a collection holds, with a platform suggested for each game.
-Nothing is written until the user picks and confirms. A game the user already
-has on that platform is put in the collection, never copied, and "already has"
-is decided by IGDB id or Steam app id: a title on its own never links two games
-(Devil May Cry 3: Special Edition is a standalone Steam game and, remastered,
-part of the HD Collection).
+Import games from IGDB: its list of what a collection holds. The games go in the
+library on the collection's own platform, because that's where they are owned and
+played; the system a game first came out on is a fact about it (its release
+lines), not its platform. A game the user already has there is put in the
+collection, never copied, and "already has" is decided by IGDB id or Steam app
+id: a title on its own never links two games (Devil May Cry 3: Special Edition
+is a standalone Steam game and, remastered, part of the HD Collection).
 
-A game's platform is what the version played was built for: an emulated game
-keeps its own (NES, Arcade), a remaster, a remake or a real port is on what the
-collection runs on. Steam sells some collections' games as DLC; adding one makes
-the game's own entry, and the DLC's completions move to it.
+Some collections' games are its DLC (SEGA Mega Drive, Capcom Arcade Stadium,
+Halo: MCC). There the DLC itself goes in the collection: still a DLC, and one of
+the games. Nothing is made and its completions stay where they are.
 
 The other way round, from a game's pane: put it in a collection, which is made
 if it isn't in the library (Sony lists God of War but not its collection).
@@ -19,6 +19,7 @@ if it isn't in the library (Sony lists God of War but not its collection).
 import json
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 import httpx
@@ -29,38 +30,42 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from . import igdb, models, titles
 from .models import get_db
-from .pages_common import _platform_chips, get_web_user, templates, version_label
+from .pages_common import _label_same_names, _platform_chips, get_web_user, templates
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-_PC, _DOS = 6, 13  # IGDB's Windows and DOS: both just PC here
-# Old computers. A game they shared with DOS is the DOS game when it's sold on PC.
-_COMPUTERS = {15, 16, 25, 26, 27, 53, 63, 65, 69, 71, 75, 77, 93, 94, 115, 118, 121, 125, 126, 129, 134, 149, 152}
-# Japan's own machines, and the one to use when the game came out on both.
-_WEST = {51: 18, 99: 18, 58: 19, 306: 19}
+_PC = 6  # IGDB's Windows
+# Never the one console a whole collection is from: home computers, and Japan's
+# name for a console that has another one here.
+_NOT_SHARED = {15, 16, 25, 26, 27, 51, 53, 58, 63, 65, 69, 71, 75, 77, 93, 94, 99, 115, 118, 121, 125, 126, 129, 134, 149, 152, 306}
 
 
 @dataclass
 class Row:
     name: str
-    version: str = ""
+    was: str = ""  # where and when it first came out: "NES, 1987"
     cover_url: str | None = None
     igdb_id: int | None = None
     entry_id: int | None = None  # already in the library: goes in as it is
     platform: str = ""
     platform_class: str = ""
-    platforms: list[models.Platform] = field(default_factory=list)  # to choose from, suggested first
+    platforms: list[models.Platform] = field(default_factory=list)  # where a new collection could be from
     note: str = ""
     warn: bool = False
     ticked: bool = True
-    dlc_entry_id: int | None = None  # the DLC this game is sold as
-    unknown: bool = False  # a DLC whose game couldn't be told: found by search
+    dlc: bool = False  # `entry_id` is a DLC of the collection
+    played_on: int | None = None  # the console the whole collection is from
     inside: bool = False  # a collection the game is in: unticking takes it out
 
     @property
     def pick(self) -> str:
-        return json.dumps({"igdb_id": self.igdb_id, "entry_id": self.entry_id, "dlc_entry_id": self.dlc_entry_id, "name": self.name})
+        return json.dumps({"igdb_id": self.igdb_id, "entry_id": self.entry_id, "name": self.name, "played_on": self.played_on})
+
+    @property
+    def editable(self) -> bool:
+        """Its name and match can still be changed: not the user's own entry."""
+        return not self.platforms and not self.inside and (self.dlc or not self.entry_id)
 
     @property
     def key(self) -> str:
@@ -131,35 +136,15 @@ def _shared_console(games: list[dict]) -> int | None:
     if len(games) < 2:
         return None
     on_all = set.intersection(*({pid for pid, _ in g["platforms"]} for g in games))
-    consoles = on_all & igdb.OLD_PLATFORMS.keys() - _COMPUTERS - _WEST.keys()
+    consoles = on_all & igdb.OLD_PLATFORMS.keys() - _NOT_SHARED
     return consoles.pop() if len(consoles) == 1 else None
 
 
-def _suggest(db: Session, game: dict, collection: models.GameRelease, shared: int | None = None) -> list[models.Platform]:
-    """The platforms a game could be on, the one it was built for first."""
-    here = collection.platform_obj
-    listed = [pid for pid, _ in game["platforms"]]
-    by_igdb = {p.igdb_id: p for p in db.query(models.Platform).filter(models.Platform.igdb_id.in_([*listed, _PC]))}
-    if here is not None and here.name == "Steam":
-        by_igdb[_PC] = here
-    pc = by_igdb.get(_PC)
-    if pc is not None:
-        by_igdb[_DOS] = pc
-    first = igdb.first_release(game)[0]
-    old = next((pid for pid in first if pid in igdb.OLD_PLATFORMS), None)
-    if shared:
-        best = by_igdb.get(shared)
-    elif old in _COMPUTERS and (_PC in listed or _DOS in listed):
-        best = pc
-    elif old is not None:
-        west = _WEST.get(old)
-        best = by_igdb.get(west if west in listed else old)
-    elif first and set(first) <= {_PC, _DOS} and here is not None and here.igdb_id not in listed:
-        best = pc
-    else:
-        best = here
-    options = [best, *(by_igdb.get(pid) for pid in listed), here]
-    return list(dict.fromkeys(p for p in options if p is not None))
+def _was(db: Session, versions: list[dict], played_on: int | None) -> str:
+    """ "NES, 1987", to tell the user this is the right game."""
+    original = igdb.history(versions, played_on)["original"]
+    chips = _platform_chips(db, original["platforms"])
+    return ", ".join(str(x) for x in (chips[0][0] if chips else "", original["year"]) if x)
 
 
 def _words(title: str) -> set[str]:
@@ -184,8 +169,8 @@ def _similar(x: set[str], y: set[str]) -> bool:
 
 
 def _alike(x: set[str], y: set[str]) -> bool:
-    """Similar enough to mention when nothing can say: "Batman" isn't worth a
-    note about every Batman game."""
+    """Similar, and not by much more: "Batman" isn't every Batman game, and
+    "Homeworld" isn't "Homeworld Remastered Campaign w/ BONUS …"."""
     return _similar(x, y) and min(len(x), len(y)) >= 0.6 * max(len(x), len(y))
 
 
@@ -195,11 +180,19 @@ def _is_on(entry: models.UserLibraryEntry, platform: models.Platform | None) -> 
     return entry.release.platform_id == platform.id or entry.release.platform in (platform.name, platform.display_title)
 
 
+def _spoken_for(entry: models.UserLibraryEntry, collection: models.UserLibraryEntry) -> bool:
+    """Another collection's copy, or DLC of something else. Each collection has
+    its own games: the Final Fight in Capcom Beat 'Em Up Bundle isn't the one
+    sold as DLC for Capcom Arcade Stadium."""
+    if entry.release.game.is_dlc:
+        return not _is_its_dlc(entry, collection)
+    return bool(entry.collections) and collection not in entry.collections
+
+
 def _dlc_of(db: Session, user: models.User, collection: models.UserLibraryEntry) -> list[models.UserLibraryEntry]:
     release = collection.release
     return (
         _library(db, user)
-        .options(selectinload(models.UserLibraryEntry.completions), selectinload(models.UserLibraryEntry.played_as))
         .filter(models.Game.parent_id == release.game_id, models.Game.is_dlc.is_(True), models.GameRelease.source == release.source)
         .all()
     )
@@ -226,87 +219,100 @@ def _sold_as_dlc(user: models.User, listed: list[Listed], dlc: list[models.UserL
             if app:
                 found[n] = left[app]
     # "Sonic 3 & Knuckles" for "Sonic the Hedgehog 3 & Knuckles": taken when
-    # nothing else left over fits, on either side.
+    # nothing else left over fits, on either side. Where most games matched, a
+    # name much longer than the other will do ("Landstalker").
+    near = _similar if len(found) * 2 > len(listed) else _alike
     rest = [d for d in dlc if d not in found.values()]
-    fits = {n: [d for d in rest if _similar(_words(x.name), _words(d.release.game.title))] for n, x in enumerate(listed) if n not in found}
+    fits = {n: [d for d in rest if near(_words(x.name), _words(d.release.game.title))] for n, x in enumerate(listed) if n not in found}
     for n, close in fits.items():
         if len(close) == 1 and sum(close[0] in other for other in fits.values()) == 1:
             found[n] = close[0]
     return found
 
 
-def _when(c: models.Completion) -> str:
-    return c.completed_at.strftime({"year": "%Y", "month": "%b %Y"}.get(c.completed_at_precision, "%b %-d, %Y"))
+def _own_name(dlc: models.UserLibraryEntry, collection: models.UserLibraryEntry) -> str:
+    """The game's name without its collection's: "STRIDER" for "Capcom Arcade
+    Stadium：STRIDER". Empty when there's nothing to take off."""
+    head, *rest = re.split(r"\s*[:：]\s*", dlc.release.game.title, maxsplit=1)
+    if not rest or _name_key(head) not in {_name_key(collection.release.game.title), _name_key(collection.title)}:
+        return ""
+    name = re.sub(r"^A\.K\.A\.?\s+", "", rest[0])
+    return re.sub(r"\s+-\s+(.+?)\s+-$", r": \1", name)  # "VARTH - Operation Thunderstorm -"
 
 
-def _from_dlc(row: Row, dlc: models.UserLibraryEntry) -> None:
-    row.dlc_entry_id = dlc.id
-    row.note = f"You have this as DLC on {dlc.release.display_platform}."
-    dates = [_when(c) for c in sorted(dlc.completions, key=lambda c: c.completed_at)]
-    if dates:
-        row.note += f" Its completion{'s' if len(dates) > 1 else ''} ({', '.join(dates)}) will move to this game."
+def _from_dlc(row: Row, dlc: models.UserLibraryEntry, collection: models.UserLibraryEntry, picked: bool = False) -> None:
+    """`picked`: the user chose this game for it, so it's called what they chose."""
+    row.dlc, row.entry_id = True, dlc.id
+    # IGDB's spelling of the same name, but not another region's name for it:
+    # Savage Bees, not Exed Exes.
+    own = _own_name(dlc, collection)
+    if not picked and (not own or row.igdb_id is None or (_name_key(own) != _name_key(row.name) and _words(own) != _words(row.name))):
+        row.name = own or dlc.title
+    if row.igdb_id is None:
+        row.note = "Not matched to an original game"
 
 
-def _rows(db: Session, user: models.User, collection: models.UserLibraryEntry, listed: list[Listed]) -> tuple[list[Row], int, int]:
+def _rows(
+    db: Session,
+    user: models.User,
+    collection: models.UserLibraryEntry,
+    listed: list[Listed],
+    played_on: int | None = None,
+) -> tuple[list[Row], int, int]:
     """A row for each game not in the collection yet, how many of them are in it,
     and how many games are in it that aren't among them."""
-    members = collection.members
+    members, here = collection.members, collection.release.platform_obj
     games = [x.game for x in listed if x.game]
-    shared = _shared_console(games)
+    shared = played_on or _shared_console(games)
     by_igdb: dict[int, list[models.UserLibraryEntry]] = {}
     for e in _library(db, user).filter(models.Game.igdb_id.in_([g["id"] for g in games])):
         by_igdb.setdefault(e.release.game.igdb_id or 0, []).append(e)
     sold = _sold_as_dlc(user, listed, _dlc_of(db, user, collection))
+    # IGDB files the arcade, NES and Famicom Contra as three games. Only a name
+    # that's on the list once says which one a game in the collection is.
+    named = Counter(_name_key(x.name) for x in listed)
 
     have = 0
-    named: dict[int, list[dict]] = {}  # member entry id -> its IGDB versions
-    by_id: dict[int, list[dict]] = {}
-    inside: set[int] = set()
-    rows: list[tuple[Row, models.Platform | None]] = []
+    known: dict[int, list[dict]] = {}  # member entry id -> its IGDB versions
+    rows: list[Row] = []
     for n, x in enumerate(listed):
         g, dlc = x.game, sold.get(n)
-        options = _suggest(db, g, collection.release, shared) if g else []
-        suggested = options[0] if options else None
-        # In this collection, a title and platform do say which game it is:
-        # IGDB files the arcade, NES and Famicom Contra as three games.
-        same = {m.id for m in members if _is_on(m, suggested) and _words(m.title) == _words(x.name)}
-        linked = {m.id for m in members if m.release.game.igdb_id == g["id"]} if g else set()
-        named.update(dict.fromkeys(same, x.versions))
-        by_id.update(dict.fromkeys(linked, x.versions))
-        played = dlc.played_as if dlc else None
-        if played in members:
-            inside.update({played.id} if played else ())
-        if same or linked or played in members:
+        there = {m.id for m in members if m is dlc or (g and m.release.game.igdb_id == g["id"])}
+        there = there or {
+            m.id for m in members if _words(m.title) == _words(x.name) and (named[_name_key(x.name)] == 1 or m.release.game.igdb_id is None)
+        }
+        if there:
             have += 1
+            known.update(dict.fromkeys(there, x.versions))
             continue
         if g is None:
-            row = Row(name=x.name, note="Couldn’t tell which game this is.", warn=True, ticked=False, unknown=True)
-            row.dlc_entry_id = dlc.id if dlc else None
-            rows.append((row, None))
+            if dlc:
+                row = Row(name=x.name)
+                _from_dlc(row, dlc, collection)
+                rows.append(row)
             continue
-        version = version_label(igdb.first_release(g)[1], g["game_type"])
-        row = Row(name=g["name"], version=version, cover_url=g["cover_url"], igdb_id=g["id"], platforms=options)
-        mine = next((e for e in by_igdb.get(g["id"], []) if _is_on(e, suggested) and e.id != collection.id), None)
-        if mine:
+        row = Row(name=g["name"], was=_was(db, x.versions, shared), cover_url=g["cover_url"], igdb_id=g["id"], played_on=shared)
+        copies = [e for e in by_igdb.get(g["id"], []) if _is_on(e, here) and e.id != collection.id]
+        mine = next((e for e in copies if not _spoken_for(e, collection)), None)
+        if dlc:
+            _from_dlc(row, dlc, collection)
+        elif mine:
             _use(row, mine)
-        if dlc and not dlc.played_as:
-            _from_dlc(row, dlc)
-        rows.append((row, suggested))
-    _check_similar(db, user, collection, [(row, p) for row, p in rows if not row.dlc_entry_id])
-    facts = {**by_id, **named}
+        rows.append(row)
+    _check_similar(db, user, collection, rows)
     for m in members:
-        if m.id in facts:
-            _remember_version(m.release, facts[m.id])
+        if known.get(m.id):
+            _remember_version(m.release, known[m.id], shared)
     db.commit()
-    return [row for row, _ in rows], have, len({m.id for m in members} - facts.keys() - inside)
+    return rows, have, len({m.id for m in members} - known.keys())
 
 
-def _remember_version(release: models.GameRelease, versions: list[dict]) -> None:
+def _remember_version(release: models.GameRelease, versions: list[dict], played_on: int | None) -> None:
     """Keep what IGDB just said about a game, where it had nothing: older
     entries were saved without it, so three Contras looked the same."""
     raw = dict(release.raw_data or {})
     saved = dict(raw.get("igdb") or {})
-    facts = {"year": versions[0]["year"], "game_type": versions[0]["game_type"], "history": igdb.history(versions)}
+    facts = {"year": versions[0]["year"], "history": igdb.history(versions, played_on), "played_on": played_on}
     missing = {k: v for k, v in facts.items() if saved.get(k) in (None, {}) and v is not None}
     if missing:
         raw["igdb"] = {**saved, **missing}
@@ -317,37 +323,37 @@ def _use(row: Row, entry: models.UserLibraryEntry) -> None:
     row.entry_id = entry.id
     row.platform = entry.release.display_platform
     row.platform_class = entry.release.platform_tag_class
-    row.note = "Already in your library. It goes in this collection as it is."
+    row.note = "Already in your library"
 
 
-def _check_similar(
-    db: Session, user: models.User, collection: models.UserLibraryEntry, rows: list[tuple[Row, models.Platform | None]]
-) -> None:
+def _check_similar(db: Session, user: models.User, collection: models.UserLibraryEntry, rows: list[Row]) -> None:
     """Library games with a similar name and no IGDB id: ask IGDB which game
     the Steam app is. The same one is used; one it doesn't know is only noted,
     and the row starts unticked."""
-    open_rows = [(row, p) for row, p in rows if row.entry_id is None and p is not None]
-    if not open_rows:
+    here = collection.release.platform_id
+    open_rows = [row for row in rows if row.entry_id is None]
+    if not open_rows or here is None:
         return
     titles_owned = (
-        db.query(models.UserLibraryEntry.id, models.Game.title, models.GameRelease.platform_id)
+        db.query(models.UserLibraryEntry.id, models.Game.title)
         .join(models.GameRelease, models.UserLibraryEntry.release_id == models.GameRelease.id)
         .join(models.Game, models.GameRelease.game_id == models.Game.id)
         .filter(
             models.UserLibraryEntry.user_id == user.id,
             models.UserLibraryEntry.id != collection.id,
-            models.GameRelease.platform_id.in_({p.id for _, p in open_rows}),
+            models.GameRelease.platform_id == here,
             models.Game.igdb_id.is_(None),
             models.Game.is_dlc.is_(False),
             models.Game.is_collection.is_(False),
+            ~models.UserLibraryEntry.collections.any(),
         )
     )
-    owned = [(entry_id, _words(title), platform_id) for entry_id, title, platform_id in titles_owned]
+    owned = [(entry_id, _words(title)) for entry_id, title in titles_owned]
     close: list[tuple[Row, int, models.GameRelease]] = []
-    for row, platform in open_rows:
+    for row in open_rows:
         name = _words(row.name)
-        for entry_id, words, platform_id in owned:
-            entry = _entry(db, user, entry_id) if platform_id == platform.id and _similar(name, words) else None
+        for entry_id, words in owned:
+            entry = _entry(db, user, entry_id) if _similar(name, words) else None
             if entry:
                 close.append((row, entry_id, entry.release))
     apps = sorted({r.external_id for _, _, r in close if r.source == "steam" and r.external_id})
@@ -393,6 +399,7 @@ def collection_games(request: Request, entry_id: int, db: Session = Depends(get_
     credentials = _credentials(current_user)
     rows: list[Row] = []
     listed = have = extra = 0
+    by_dlc = False  # IGDB only knows the games as this collection's DLC
     if credentials is None:
         summary = "Add your IGDB keys in Settings to get the list of games. You can still pick games from your library."
     else:
@@ -402,8 +409,11 @@ def collection_games(request: Request, entry_id: int, db: Session = Depends(get_
             if collection_id and not found and entry.release.game.is_collection:
                 sold = igdb.games_sold_as_dlc(*credentials, collection_id)
                 found = [Listed(name, g.get("versions") or [g] if g else [], dlc_id) for dlc_id, name, g in sold]
+                by_dlc = bool(found)
             listed = len(found)
             rows, have, extra = _rows(db, current_user, entry, found)
+            if by_dlc and any(r.dlc for r in rows):
+                rows = [r for r in rows if r.dlc]  # the rest are DLC they don't own
             summary = f"IGDB lists {listed} game{'' if listed == 1 else 's'}." if listed else "IGDB has no list of games for this one."
         except httpx.HTTPError as exc:
             logger.warning("collections: IGDB list failed for entry %d: %s", entry_id, type(exc).__name__)
@@ -412,10 +422,19 @@ def collection_games(request: Request, entry_id: int, db: Session = Depends(get_
         summary += " You already have them all" if have == listed else f" You already have {have}"
         summary += f", plus {extra} that IGDB doesn’t list." if extra else "."
     members = sorted(entry.members, key=lambda m: (m.title.casefold(), m.release.display_platform))
+    _label_same_names(db, members)
     return templates.TemplateResponse(
         request=request,
         name="partials/_collection_games.html",
-        context={"entry": entry, "rows": rows, "members": members, "summary": summary},
+        context={
+            "entry": entry,
+            "rows": rows,
+            "members": members,
+            "summary": summary,
+            "dlc": sum(r.dlc for r in rows),
+            "new": sum(r.entry_id is None for r in rows),
+            "played_on": next((r.played_on for r in rows if r.played_on), None),
+        },
     )
 
 
@@ -462,6 +481,7 @@ def collection_row(
     igdb_id: int | None = Query(None),
     pick_entry_id: int | None = Query(None),
     dlc_entry_id: int | None = Query(None),
+    played_on: int | None = Query(None),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
@@ -475,52 +495,80 @@ def collection_row(
         mine = _entry(db, current_user, pick_entry_id)
         if mine is not None and mine.id != entry.id:
             art = next((a.url for a in mine.release.artwork if a.artwork_type == "cover_v" and a.is_valid), None)
-            row = Row(name=mine.title, version=templates.env.filters["release_version"](mine.release), cover_url=art)
+            row = Row(name=mine.title, was=templates.env.filters["release_year"](mine.release) or "", cover_url=art)
             _use(row, mine)
             rows = [row]
     elif igdb_id and credentials:
         try:
-            rows, _, _ = _rows(db, current_user, entry, _listed(igdb.games_by_id(*credentials, [igdb_id])))
+            rows, _, _ = _rows(db, current_user, entry, _listed(igdb.games_by_id(*credentials, [igdb_id])), played_on)
         except httpx.HTTPError as exc:
             logger.warning("collections: IGDB lookup of game %d failed: %s", igdb_id, type(exc).__name__)
-    # Picked for a DLC the list couldn't name.
+    # Another match for one of the collection's DLC.
     dlc = _entry(db, current_user, dlc_entry_id) if dlc_entry_id else None
     if rows and dlc and _is_its_dlc(dlc, entry):
-        _from_dlc(rows[0], dlc)
+        _from_dlc(rows[0], dlc, entry, picked=True)
     return templates.TemplateResponse(request=request, name="partials/_collection_rows.html", context={"rows": rows})
 
 
 def _is_its_dlc(dlc: models.UserLibraryEntry, collection: models.UserLibraryEntry) -> bool:
     game = dlc.release.game
-    return game.is_dlc and game.parent_id == collection.release.game_id and dlc.played_as is None
+    return game.is_dlc and game.parent_id == collection.release.game_id
 
 
-def _play_as(db: Session, dlc: models.UserLibraryEntry, game: models.UserLibraryEntry) -> int:
-    """From now on `dlc` is `game`: its completions, and the import rows waiting
-    for it, go there. Returns how many completions moved."""
-    dlc.played_as = game
-    db.query(models.ImportCandidate).filter_by(library_entry_id=dlc.id).update({"library_entry_id": game.id})
-    completions = db.query(models.Completion).filter_by(library_entry_id=dlc.id).update({"library_entry_id": game.id})
-    db.expire(dlc, ["completions"])
-    db.expire(game, ["completions"])
-    return completions
+def _keep_played_on(release: models.GameRelease, pick: dict) -> None:
+    """The console the whole collection is from, for the release lines."""
+    if pick.get("played_on"):
+        raw = dict(release.raw_data or {})
+        raw["igdb"] = {**(raw.get("igdb") or {}), "played_on": int(pick["played_on"])}
+        release.raw_data = raw
 
 
-def _find_or_create(db: Session, user: models.User, pick: dict, platform: models.Platform) -> tuple[models.UserLibraryEntry, bool]:
-    """The user's copy of this IGDB game on this platform, made if missing.
-    Without an IGDB id it's a collection the user named."""
+def _match_dlc(db: Session, dlc: models.UserLibraryEntry, collection: models.UserLibraryEntry, pick: dict) -> int | None:
+    """A DLC that is one of the games: its match and its name. Returns the IGDB
+    id to fetch details for, if it was matched just now."""
+    game = dlc.release.game
+    name = str(pick.get("shown") or "").strip()
+    if not name and not game.display_name_user_set and _own_name(dlc, collection):
+        name = str(pick.get("name") or "").strip() or _own_name(dlc, collection)
+    if name and name != game.display_title:
+        game.display_name, game.display_name_user_set = name, True
+    igdb_id = int(pick["igdb_id"]) if pick.get("igdb_id") else None
+    if igdb_id is None or game.igdb_id == igdb_id:
+        return None
+    if game.igdb_id is None:
+        game.igdb_id = igdb_id
+        db.flush()
+    _keep_played_on(dlc.release, pick)
+    return igdb_id
+
+
+def _find_or_create(
+    db: Session, user: models.User, pick: dict, platform: models.Platform, collection: models.UserLibraryEntry | None = None
+) -> tuple[models.UserLibraryEntry, bool]:
+    """The user's copy of this IGDB game on this platform, made if missing. For
+    a collection, one that isn't another collection's. Without an IGDB id it's
+    a collection the user named."""
     igdb_id = int(pick["igdb_id"]) if pick.get("igdb_id") else None
     if igdb_id:
-        game = db.query(models.Game).filter(models.Game.igdb_id == igdb_id).first()
+        same = db.query(models.Game).filter(models.Game.igdb_id == igdb_id, models.Game.is_dlc.is_(False))
     else:
         named = models.Game.title == str(pick["name"]).strip()
-        game = db.query(models.Game).filter(named, models.Game.igdb_id.is_(None), models.Game.is_collection.is_(True)).first()
+        same = db.query(models.Game).filter(named, models.Game.igdb_id.is_(None), models.Game.is_collection.is_(True))
+    names = (platform.name, platform.display_title)
+    game = release = None
+    for g in same.order_by(models.Game.id):
+        there = next((r for r in g.releases if r.platform_id == platform.id or r.platform in names), None)
+        entry = db.query(models.UserLibraryEntry).filter_by(user_id=user.id, release_id=there.id).first() if there else None
+        if entry is not None and not (collection and _spoken_for(entry, collection)):
+            return entry, False
+        if entry is None and game is None:
+            game, release = g, there  # a record with room for a copy here
     if game is None:
         # Chosen by hand from IGDB, so no title guess may change it later.
         name = str(pick["name"]).strip()
         game = models.Game(
             title=name,
-            display_name=name,
+            display_name=str(pick.get("shown") or "").strip() or name,
             igdb_id=igdb_id,
             display_name_user_set=True,
             is_dlc_user_set=True,
@@ -529,16 +577,11 @@ def _find_or_create(db: Session, user: models.User, pick: dict, platform: models
         )
         db.add(game)
         db.flush()
-    releases = db.query(models.GameRelease).filter(models.GameRelease.game_id == game.id).all()
-    names = (platform.name, platform.display_title)
-    release = next((r for r in releases if r.platform_id == platform.id or r.platform in names), None)
     if release is None:
         release = models.GameRelease(game_id=game.id, platform=platform.display_title, platform_id=platform.id, source="manual")
+        _keep_played_on(release, pick)
         db.add(release)
         db.flush()
-    entry = db.query(models.UserLibraryEntry).filter_by(user_id=user.id, release_id=release.id).first()
-    if entry is not None:
-        return entry, False
     entry = models.UserLibraryEntry(user_id=user.id, release_id=release.id, import_source="manual")
     db.add(entry)
     db.flush()
@@ -549,51 +592,51 @@ def _find_or_create(db: Session, user: models.User, pick: dict, platform: models
 def add_collection_games(
     entry_id: int,
     pick: list[str] = Form([]),
-    platform: list[int] = Form([]),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
-    """Put the picked games in the collection. `platform` runs alongside `pick`
-    (0 for a game already in the library, which keeps its own)."""
+    """Put the picked games in the collection: new ones on its platform, the
+    user's own as they are, and its DLC as the games they are."""
     collection = _entry(db, current_user, entry_id)
     if collection is None:
         return Response(status_code=404)
-    if not pick or len(pick) != len(platform) or collection.release.game.is_dlc:
+    here = collection.release.platform_obj
+    if not pick or here is None or collection.release.game.is_dlc:
         return Response(status_code=400)
     created: list[tuple[models.UserLibraryEntry, int]] = []
-    moved = 0
-    for raw, platform_id in zip(pick, platform, strict=True):
+    matched: list[tuple[models.UserLibraryEntry, int]] = []
+    dlc = 0
+    for raw in pick:
         try:
             data = json.loads(raw)
         except ValueError:
             data = None
-        if not isinstance(data, dict):
-            db.rollback()
-            return Response(status_code=400)
+        data = data if isinstance(data, dict) else {}
+        member, new = None, False
         if data.get("entry_id"):
-            member, new = _entry(db, current_user, int(data["entry_id"])), False
-        else:
-            chosen = db.get(models.Platform, platform_id)
-            member, new = _find_or_create(db, current_user, data, chosen) if chosen and data.get("igdb_id") else (None, False)
-        if member is None or member.id == collection.id:
+            member = _entry(db, current_user, int(data["entry_id"]))
+        elif data.get("igdb_id") and str(data.get("name") or "").strip():
+            member, new = _find_or_create(db, current_user, data, here, collection)
+        theirs = member is not None and member.release.game.is_dlc
+        if member is None or member.id == collection.id or (theirs and not _is_its_dlc(member, collection)):
             db.rollback()
             return Response(status_code=400)
         if new:
             created.append((member, int(data["igdb_id"])))
+        elif theirs:
+            dlc += 1
+            found = _match_dlc(db, member, collection, data)
+            if found:
+                matched.append((member, found))
         if member not in collection.members:
             collection.members.append(member)
-        if data.get("dlc_entry_id"):
-            dlc = _entry(db, current_user, int(data["dlc_entry_id"]))
-            if dlc is None or dlc.id == member.id or not _is_its_dlc(dlc, collection):
-                db.rollback()
-                return Response(status_code=400)
-            moved += _play_as(db, dlc, member)
     collection.release.game.is_collection = True
     collection.release.game.is_collection_user_set = True
     db.commit()
 
-    _save_details(db, current_user, created)
-    return {"added": len(created), "linked": len(pick) - len(created), "moved": moved}
+    _save_details(db, current_user, [*created, *matched])
+    # `new`: the popup looks for the art these don't have yet.
+    return {"added": len(created), "linked": len(pick) - len(created) - dlc, "dlc": dlc, "new": [e.id for e, _ in created]}
 
 
 def _save_details(db: Session, user: models.User, created: list[tuple[models.UserLibraryEntry, int]]) -> None:
@@ -612,7 +655,7 @@ def _save_details(db: Session, user: models.User, created: list[tuple[models.Use
 def _collection_row(entry: models.UserLibraryEntry, inside: bool = False) -> Row:
     art = templates.env.filters["grid_cover_url"](entry, "grid_v")
     row = Row(name=entry.title, cover_url=art, entry_id=entry.id, ticked=inside, inside=inside)
-    row.version = templates.env.filters["release_version"](entry.release)
+    row.was = templates.env.filters["release_year"](entry.release) or ""
     row.platform, row.platform_class = entry.release.display_platform, entry.release.platform_tag_class
     return row
 
@@ -658,16 +701,25 @@ def _collection_rows(db: Session, user: models.User, entry: models.UserLibraryEn
         rows += [_collection_row(c) for c in owned if c not in entry.collections]
         options = _bought_on(db, user, entry, [pid for pid, _ in g["platforms"]])
         if options and not any(_is_on(c, options[0]) for c in owned):
-            row = Row(name=g["name"], version=str(g["year"] or ""), cover_url=g["cover_url"], igdb_id=g["id"], platforms=options)
+            row = Row(name=g["name"], was=str(g["year"] or ""), cover_url=g["cover_url"], igdb_id=g["id"], platforms=options)
             row.note, row.ticked = "Not in your library yet", False
             rows.append(row)
     return sorted(rows, key=lambda r: (r.entry_id is None, r.name.casefold()))
 
 
 def _game_entry(db: Session, user: models.User, entry_id: int) -> models.UserLibraryEntry | None:
-    """An entry that can be in a collection: a game, not a DLC or a collection."""
+    """An entry that can be in a collection: a game, or a DLC that is one."""
     entry = _entry(db, user, entry_id)
-    return entry if entry and not entry.release.game.is_dlc and not entry.release.game.is_collection else None
+    return entry if entry and not entry.release.game.is_collection else None
+
+
+def _base_game(db: Session, user: models.User, entry: models.UserLibraryEntry) -> models.UserLibraryEntry | None:
+    """For a DLC, the copy of its base game: the collection it's most likely in."""
+    game = entry.release.game
+    if not game.is_dlc or not game.parent_id:
+        return None
+    same_store = models.GameRelease.source == entry.release.source
+    return _library(db, user).filter(models.GameRelease.game_id == game.parent_id, same_store).first()
 
 
 @router.get("/library/entries/{entry_id}/in-collections")
@@ -680,7 +732,7 @@ def in_collections(request: Request, entry_id: int, db: Session = Depends(get_db
     if credentials is None:
         summary = "Add your IGDB keys in Settings to see which collections it’s in. You can still search your own."
     elif not igdb_id:
-        summary = "This game isn’t matched to IGDB, so search for the collection."
+        summary = "It isn’t matched to IGDB, so search for the collection."
     else:
         try:
             found = igdb.collections_with(*credentials, igdb_id)
@@ -690,6 +742,9 @@ def in_collections(request: Request, entry_id: int, db: Session = Depends(get_db
         except httpx.HTTPError as exc:
             logger.warning("collections: IGDB lookup for entry %d failed: %s", entry_id, type(exc).__name__)
             summary = "IGDB didn’t answer. Close this and try again, or search your own collections."
+    base = _base_game(db, current_user, entry)
+    if base and base not in entry.collections and base.id not in {r.entry_id for r in rows}:
+        rows.insert(0, _collection_row(base))
     rows = [*(_collection_row(c, inside=True) for c in entry.collections), *rows]
     return templates.TemplateResponse(
         request=request, name="partials/_in_collections.html", context={"entry": entry, "rows": rows, "summary": summary}

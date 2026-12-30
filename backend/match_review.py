@@ -554,11 +554,6 @@ def merge_candidate(db: Session, candidate: models.SyncMatchCandidate, user: mod
         if collection is not synced_entry and collection not in synced_entry.collections:
             synced_entry.collections.append(collection)
 
-    # And the DLC it's the game for.
-    for dlc in list(manual_entry.dlc_copies):
-        if dlc is not synced_entry:
-            dlc.played_as = synced_entry
-
     # User artwork is intentionally NOT migrated — the synced entry has
     # official platform artwork (Steam CDN etc.) which is better than whatever
     # SGDB auto-fetched for the manual placeholder. User can re-pick if wanted.

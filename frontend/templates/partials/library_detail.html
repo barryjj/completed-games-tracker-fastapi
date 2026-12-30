@@ -243,47 +243,32 @@
       {% if parent_game %}
       <dt>{{ parent_label }}</dt>
       <dd>
-        {% if parent_entry_id %}<a href="#" class="cgt-detail-title__parent"
+        {% if parent_entry_id %}<a href="#" class="cgt-detail-title__parent me-2"
            hx-get="/library/entries/{{ parent_entry_id }}/detail"
            hx-target="{{ pane_target or '#library-detail-content' }}"
            hx-swap="innerHTML">{{ parent_game.display_title }}</a>{% else
-        %}<span class="cgt-detail-title__parent cgt-detail-title__parent--unlinked">{{ parent_game.display_title }}</span>{% endif %}
+        %}<span class="cgt-detail-title__parent cgt-detail-title__parent--unlinked me-2">{{ parent_game.display_title }}</span>{% endif %}
         {% if parent_appid %}
         {# Keep appid + store link as one non-breaking group so a long parent
            name causes them to wrap together to the next line, instead of
            "1018010" landing on line 2 and "store ↗" awkwardly stranded on
            line 3 (or just "↗" alone). #}
-        <span class="text-nowrap ms-2">
+        <span class="text-nowrap">
           <code>{{ parent_appid }}</code>
           <a href="https://store.steampowered.com/app/{{ parent_appid }}/"
              target="_blank" rel="noopener" class="ms-2 small">store ↗</a>
         </span>
         {% endif %}
         {% for c, appid in other_collections %}
-        <br><a href="#" class="cgt-detail-title__parent"
+        <br><a href="#" class="cgt-detail-title__parent me-2"
            hx-get="/library/entries/{{ c.id }}/detail"
            hx-target="{{ pane_target or '#library-detail-content' }}"
            hx-swap="innerHTML">{{ c.title }}</a>
-        {% if appid %}<span class="text-nowrap ms-2"><code>{{ appid }}</code>
+        {% if appid %}<span class="text-nowrap"><code>{{ appid }}</code>
           <a href="https://store.steampowered.com/app/{{ appid }}/" target="_blank" rel="noopener" class="ms-2 small">store ↗</a></span>{% endif %}
         {% endfor %}
       </dd>
       {% endif %}
-
-      {# A game sold as DLC, and the entry its completions are on (#153). #}
-      {% set _pane = pane_target or '#library-detail-content' %}
-      {% if entry.played_as %}
-      <dt>Game</dt>
-      <dd><a href="#" class="cgt-detail-title__parent" hx-get="/library/entries/{{ entry.played_as.id }}/detail"
-             hx-target="{{ _pane }}" hx-swap="innerHTML">{{ entry.played_as.title }}</a>
-          <span class="tag-badge {{ entry.played_as.release.platform_tag_class }}">{{ entry.played_as.release.display_platform }}</span></dd>
-      {% endif %}
-      {% for dlc in entry.dlc_copies %}
-      <dt>Owned as</dt>
-      <dd><a href="#" class="cgt-detail-title__parent" hx-get="/library/entries/{{ dlc.id }}/detail"
-             hx-target="{{ _pane }}" hx-swap="innerHTML">{{ dlc.release.display_platform }} DLC</a>{% if dlc.release.external_id %}
-          <span class="text-nowrap ms-2"><code>{{ dlc.release.external_id }}</code></span>{% endif %}</dd>
-      {% endfor %}
 
       {% if entry.last_played_at %}
       <dt>Last played</dt>
@@ -420,7 +405,7 @@
 
     {# The games in a collection, then DLC: two lists, each in its own tinted
        panel. Bounded scroll for long ones (Dead by Daylight, etc.). #}
-    {% macro child_table(entries, versions=false) %}
+    {% macro child_table(entries) %}
       <div class="cgt-detail-scroll-list">
         <table class="table table-sm table-hover mb-0 align-middle">
           <tbody>
@@ -438,7 +423,7 @@
               <td>
                 {{ child.release.game.display_title }}
                 {% if child.is_hidden %}<small class="text-secondary ms-1">(hidden)</small>{% endif %}
-                {% if versions %}{% set _version = child.release | release_version %}{% if _version %}<small class="text-secondary d-block">{{ _version }}</small>{% endif %}{% endif %}
+                {% if child | same_name %}<small class="text-secondary ms-1">{{ child | same_name }}</small>{% endif %}
               </td>
               <td class="text-end text-nowrap">
                 <span class="tag-badge {{ child.release.platform_tag_class }}">{{ child.release.display_platform }}</span>
@@ -451,14 +436,8 @@
     {% endmacro %}
     {% if member_entries %}
     <div class="cgt-detail-block mb-3">
-      <h6 class="cgt-detail-block__heading d-flex align-items-center">
-        <span>Games in this collection <span class="text-secondary fw-normal ms-1">({{ member_entries | length }})</span></span>
-        {% if not (candidate or merge_candidate) %}
-        <button type="button" class="btn btn-surface btn-sm cgt-coll-open ms-auto"
-                onclick="cgtCollectionGames({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}')">Add games</button>
-        {% endif %}
-      </h6>
-      {{ child_table(member_entries, versions=true) }}
+      <h6 class="cgt-detail-block__heading">Games in this collection <span class="text-secondary fw-normal ms-1">({{ member_entries | length }})</span></h6>
+      {{ child_table(member_entries) }}
     </div>
     {% endif %}
     {% if dlc_entries %}
@@ -579,8 +558,8 @@
       {% endif %}
       {% if game.is_collection and not game.is_dlc %}
       <li><a class="dropdown-item" href="#"
-             onclick="cgtCollectionGames({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}'); return false;">Add games in this collection</a></li>
-      {% elif not game.is_dlc %}
+             onclick="cgtCollectionGames({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}'); return false;">Import games from IGDB</a></li>
+      {% elif not game.is_collection %}
       <li><a class="dropdown-item" href="#"
              onclick="cgtInCollections({{ entry.id }}, '{{ pane_target or '#library-detail-content' }}'); return false;">Put in a collection</a></li>
       {% endif %}

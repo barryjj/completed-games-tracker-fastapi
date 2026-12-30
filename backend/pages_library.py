@@ -523,7 +523,9 @@ def edit_library_entry(
     if parent_entry is entry:
         parent_entry = None
     game.parent_id = parent_entry.release.game_id if parent_entry and is_dlc else None
-    if parent_entry is None or is_dlc:
+    if is_dlc:
+        pass  # its parent is the base game; the collections it's in aren't on the form
+    elif parent_entry is None:
         entry.collections = []
     elif parent_entry not in entry.collections:
         entry.collections = [parent_entry, *entry.collections[1:]]
@@ -618,7 +620,8 @@ def release_lines(request: Request, entry_id: int, db: Session = Depends(get_db)
     saved = (release.raw_data or {}).get("igdb") or {}
     if igdb_id and "history" not in saved and current_user.twitch_client_id and current_user.twitch_client_secret:
         try:
-            found = _igdb.histories(current_user.twitch_client_id, current_user.twitch_client_secret, [igdb_id])
+            on = {igdb_id: saved["played_on"]} if saved.get("played_on") else {}
+            found = _igdb.histories(current_user.twitch_client_id, current_user.twitch_client_secret, [igdb_id], on)
             release.raw_data = {**(release.raw_data or {}), "igdb": {**saved, "history": found.get(igdb_id, {})}}
             db.commit()
         except Exception as exc:
@@ -885,9 +888,6 @@ def search_library_games(
 
     if is_collection is not None:
         query = query.filter(models.Game.is_collection == is_collection)
-
-    if id_field == "entry":  # picking where a completion goes
-        query = query.filter(~models.UserLibraryEntry.played_as.has())
 
     # Rank by relevance, not just alphabetically: exact title, then titles that
     # start with the query, then plain substring matches — alphabetical within

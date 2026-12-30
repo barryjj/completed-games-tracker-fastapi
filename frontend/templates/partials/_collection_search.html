@@ -5,7 +5,7 @@
   {% for e in mine %}
   <button type="button" class="list-group-item list-group-item-action text-start" data-coll-add="pick_entry_id={{ e.id }}" data-key="e{{ e.id }}">
     {{ e.title }}
-    <small class="text-secondary">{{ e.release.display_platform }}{% set _v = e.release | release_version %}{% if _v %} · {{ _v }}{% endif %} · in your library</small>
+    <small class="text-secondary">{{ e.release.display_platform }}{% set _v = e.release | release_year %}{% if _v %} · {{ _v }}{% endif %} · in your library</small>
   </button>
   {% endfor %}
   {% for g in found %}

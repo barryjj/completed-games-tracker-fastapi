@@ -32,11 +32,11 @@ FastAPI web app and ships with a Tauri desktop shell.
 - A slide-out detail pane for every entry: hero art and logo, store metadata (release date,
   developer, genres, Metacritic), description, DLC, completion history and achievement
   progress.
-- **Collections**: add the games in one from IGDB's list, or put a game in a collection from
-  its own pane. Each game goes on the platform it was built for (a NES game in an emulator is a
-  NES game), games you already have are linked rather than copied, and a game can be in several
-  collections. Games sold as DLC, as in Halo: MCC, get their own entry.
-- The pane shows where and when a game first came out, and when it was remastered or remade.
+- **Collections**: import the games in one from IGDB's list, or put a game in a collection
+  from its own pane. The games go on the collection's platform, games you already have are
+  linked rather than copied, and a game can be in several collections. Games sold as DLC, as in
+  Halo: MCC, show up beside your other games.
+- The pane shows when your copy came out, and where and when the game first did.
 - DLC links to its base game. Soundtracks, art books, demos and other non-games are hidden
   automatically, and **Tools → Hidden games** lists what was hidden so you can bring any of it
   back. Anything you edit yourself is never overwritten by a later sync.

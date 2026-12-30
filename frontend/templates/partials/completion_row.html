@@ -7,7 +7,7 @@
                        onerror="cgtCoverFallback(this)">
     {% else %}<div class="cgt-list-row-thumb cgt-list-row-thumb--empty"></div>{% endif %}
   </td>
-  <td>{{ completion.library_entry.release.game.display_title }}</td>
+  <td>{{ completion.library_entry.release.game.display_title }}{% if completion.library_entry | same_name %} <small class="text-secondary ms-1">{{ completion.library_entry | same_name }}</small>{% endif %}</td>
   <td><span class="tag-badge {{ completion.library_entry.release.platform_tag_class }}">{{ completion.library_entry.release.display_platform }}</span></td>
   <td class="text-nowrap">{{ completion | completion_date }}</td>
   <td>{{ completion.playthroughs or "" }}</td>

@@ -14,7 +14,7 @@
     {% else %}<div class="cgt-list-row-thumb cgt-list-row-thumb--empty"></div>{% endif %}
   </td>
   <td>
-    {{ entry.release.game.display_title }}
+    {{ entry.release.game.display_title }}{% if entry | same_name %} <small class="text-secondary ms-1">{{ entry | same_name }}</small>{% endif %}
     {% if entry.is_hidden %}<span class="tag-badge tag-in-collection ms-1">Hidden</span>{% endif %}
   </td>
   <td><span class="tag-badge {{ entry.release.platform_tag_class }}">{{ entry.release.display_platform }}</span></td>
@@ -23,7 +23,8 @@
       <span class="tag-badge tag-dlc">DLC</span>
     {% elif entry.release.game.is_collection %}
       <span class="tag-badge tag-collection">Collection</span>
-    {% elif entry.collections %}
+    {% endif %}
+    {% if entry.collections %}
       <span class="tag-badge tag-in-collection">In collection</span>
     {% endif %}
   </td>

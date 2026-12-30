@@ -1,32 +1,31 @@
-{# Games to add to a collection: one row each. `pick` is what gets posted. #}
+{# Games to put in a collection, or collections to put a game in: one row each.
+   `pick` is what gets posted; the pencil changes a row's name or its match. #}
 {% for row in rows %}
-{% if row.unknown %}
-<div class="cgt-coll-row" data-dlc="{{ row.dlc_entry_id or '' }}">
-  <span class="form-check-input m-0 invisible"></span>
-  <span class="cgt-coll-cover"></span>
-  <div class="cgt-coll-name">
-    <div>{{ row.name }}</div>
-    <small class="d-block cgt-coll-warn">{{ row.note }}</small>
-  </div>
-  <button type="button" class="btn btn-surface btn-sm" data-coll-find="{{ row.name }}">Find it</button>
-</div>
-{% else %}
-<div class="cgt-coll-row" data-pick="{{ row.pick }}" data-key="{{ row.key }}"{% if row.inside %} data-inside="{{ row.entry_id }}"{% endif %}>
+<div class="cgt-coll-row" data-pick="{{ row.pick }}" data-key="{{ row.key }}"{% if row.dlc %} data-dlc="{{ row.entry_id }}"{% endif %}{% if row.inside %} data-inside="{{ row.entry_id }}"{% endif %}>
   <input type="checkbox" class="form-check-input mt-0" aria-label="Add {{ row.name }}" {% if row.ticked %}checked{% endif %}>
   {% if row.cover_url %}<img class="cgt-coll-cover" src="{{ row.cover_url }}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
   {% else %}<span class="cgt-coll-cover"></span>{% endif %}
   <div class="cgt-coll-name">
-    <div>{{ row.name }}</div>
-    {% if row.version %}<small class="text-secondary d-block">{{ row.version }}</small>{% endif %}
+    <div><span class="cgt-coll-title">{{ row.name }}</span>{% if row.was %} <small class="text-secondary ms-1">{{ row.was }}</small>{% endif %}</div>
     {% if row.note %}<small class="d-block {{ 'cgt-coll-warn' if row.warn else 'text-secondary' }}">{{ row.note }}</small>{% endif %}
+    {% if row.editable %}
+    <div class="cgt-coll-edit" hidden>
+      <input type="text" class="form-control form-control-sm" value="{{ row.name }}" aria-label="Name in your library">
+      <button type="button" class="btn btn-surface btn-sm" data-coll-find="{{ row.name }}">Find another match</button>
+    </div>
+    {% endif %}
   </div>
-  {% if row.entry_id %}
-  <span class="tag-badge {{ row.platform_class }}">{{ row.platform }}</span>
-  {% else %}
+  {% if row.platforms %}
   <select class="form-select form-select-sm w-auto" aria-label="Platform for {{ row.name }}">
     {% for p in row.platforms %}<option value="{{ p.id }}">{{ p.display_title }}</option>{% endfor %}
   </select>
+  {% elif row.platform %}
+  <span class="tag-badge {{ row.platform_class }}">{{ row.platform }}</span>
+  {% endif %}
+  {% if row.editable %}
+  <button type="button" class="cgt-coll-pencil" data-coll-edit aria-expanded="false" aria-label="Change {{ row.name }}" title="Change the name or the match">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M11.2 2.3l2.5 2.5L5.4 13.1l-3.1.6.6-3.1z"/><path d="M9.6 3.9l2.5 2.5"/></svg>
+  </button>
   {% endif %}
 </div>
-{% endif %}
 {% endfor %}

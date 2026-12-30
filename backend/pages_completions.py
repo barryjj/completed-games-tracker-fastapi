@@ -402,7 +402,6 @@ def search_completion_games(
         .options(contains_eager(models.UserLibraryEntry.release).contains_eager(models.GameRelease.game))
         .filter(
             models.UserLibraryEntry.user_id == current_user.id,
-            ~models.UserLibraryEntry.played_as.has(),
             *([models.UserLibraryEntry.is_hidden == False] if not include_hidden else []),  # noqa: E712
             models.title_search(q, models.Game.title, models.Game.display_name, word_start=True),
         )
@@ -436,9 +435,6 @@ def log_completion(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_web_user),
 ):
-    chosen = db.get(models.UserLibraryEntry, library_entry_id)
-    if chosen is not None:
-        library_entry_id = chosen.for_completions.id
     if completion_id:
         completion = (
             db.query(models.Completion)

@@ -455,7 +455,8 @@ class Game(Base):
     is_collection: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     # DLC -> base game. Collections are UserLibraryEntry.collections, not this.
     parent_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("games.id", ondelete="SET NULL"), nullable=True, index=True)
-    igdb_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
+    # Not unique: a collection's own copy and another collection's DLC can be the same game.
+    igdb_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # User-override flags. When True, the corresponding field has been explicitly
     # set by the user and no heuristic (sync's _clean_title, enrichment worker,
     # backfills) is allowed to touch it. The user's edit is law.
@@ -624,21 +625,13 @@ class UserArtwork(Base):
 
 
 # Which games are in which collection, between two library entries (#153): each
-# copy of a collection holds its own games, and a game can be in several.
+# copy of a collection holds its own games, and a game can be in several. A DLC
+# can be in one too: Steam sells SEGA Mega Drive's games that way.
 collection_members = Table(
     "collection_members",
     Base.metadata,
     Column("collection_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), primary_key=True),
     Column("member_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), primary_key=True, index=True),
-)
-
-# A DLC that is a whole game (Steam sells SEGA Mega Drive's games that way), and
-# the library entry for that game. Completions go on the game, not the DLC.
-dlc_games = Table(
-    "dlc_games",
-    Base.metadata,
-    Column("dlc_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), primary_key=True),
-    Column("game_entry_id", Integer, ForeignKey("user_library.id", ondelete="CASCADE"), nullable=False, index=True),
 )
 
 
@@ -693,22 +686,6 @@ class UserLibraryEntry(Base):
         secondaryjoin=lambda: UserLibraryEntry.id == collection_members.c.member_entry_id,
         back_populates="collections",
     )
-    # On a DLC: the entry for the game it is. On that entry: the DLC.
-    played_as: Mapped["UserLibraryEntry | None"] = relationship(
-        "UserLibraryEntry",
-        secondary=dlc_games,
-        primaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.dlc_entry_id,
-        secondaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.game_entry_id,
-        back_populates="dlc_copies",
-        uselist=False,
-    )
-    dlc_copies: Mapped[list["UserLibraryEntry"]] = relationship(
-        "UserLibraryEntry",
-        secondary=dlc_games,
-        primaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.game_entry_id,
-        secondaryjoin=lambda: UserLibraryEntry.id == dlc_games.c.dlc_entry_id,
-        back_populates="played_as",
-    )
     completions: Mapped[list["Completion"]] = relationship("Completion", back_populates="library_entry")
     user_artwork: Mapped[list["UserArtwork"]] = relationship("UserArtwork", back_populates="entry")
 
@@ -720,11 +697,6 @@ class UserLibraryEntry(Base):
     @property
     def title(self) -> str:
         return self.release.game.display_name or self.release.game.title
-
-    @property
-    def for_completions(self) -> "UserLibraryEntry":
-        """Where a completion of this belongs: the game, for a DLC that is one."""
-        return self.played_as or self
 
 
 class AchievementDefinition(Base):
