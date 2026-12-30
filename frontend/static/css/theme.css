@@ -1881,7 +1881,9 @@ body:has(.cgt-sticky-actions) {
    actually fills the middle and the action footer pins to the bottom.
    #import-preview-content and #match-review-detail-content get the same
    treatment — import review and match review load library_detail.html into
-   them directly, same three-part structure, just a different wrapper id. */
+   them directly, same three-part structure, just a different wrapper id.
+   No overflow:hidden here: the body does the scrolling, and the More menu's
+   fly-outs are wider than the room left in the pane, so they open past its edge. */
 .offcanvas-end > #library-detail-content,
 .offcanvas-end > #completion-detail-content,
 .offcanvas-end > #import-preview-content,
@@ -1890,7 +1892,6 @@ body:has(.cgt-sticky-actions) {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
 }
 .offcanvas .offcanvas-body {
   overflow-y: auto;
@@ -3141,9 +3142,10 @@ html[data-bs-theme="dark"] #match-tabs .badge {
 .cgt-dropdown-submenu:hover > .dropdown-menu,
 .cgt-dropdown-submenu:focus-within > .dropdown-menu { display: block; }
 .cgt-submenu-caret {
-  font-size: 1.15em;
-  color: var(--ctp-subtext0);
-  line-height: 1;
+  width: .5em;
+  height: .5em;
+  border: solid var(--ctp-subtext0);
+  border-width: 1.5px 1.5px 0 0;
 }
 
 /* Flipped variant of the fly-out submenu: anchored to the trigger's bottom
@@ -3154,14 +3156,14 @@ html[data-bs-theme="dark"] #match-tabs .badge {
   bottom: 0;
 }
 
-/* Submenu caret sits absolutely at the item's right edge, so the label text
-   aligns with its siblings. It points left because that's where the menu opens. */
+/* Submenu caret: a ">" at the item's right edge, so the label text aligns with
+   its siblings. It points right whichever side the menu opens on. */
 .cgt-dropdown-submenu > .dropdown-item { position: relative; }
 .cgt-dropdown-submenu > .dropdown-item > .cgt-submenu-caret {
   position: absolute;
-  right: 0.75rem;
+  right: 0.9rem;
   top: 50%;
-  transform: translateY(-50%);
+  transform: translateY(-50%) rotate(45deg);
 }
 
 /* Hero-logo size presets (entry.logo_scale) — scale the max box the logo

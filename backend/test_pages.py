@@ -5299,3 +5299,31 @@ def test_grid_script_knows_the_remembered_view(client, page):
     _signup_and_login(client)
     client.cookies.set(f"cgt-{page}-view-mode", "grid_h")
     assert 'var viewMode = "grid_h";' in client.get(f"/{page}").text
+
+
+def test_artwork_actions_have_their_own_menu(client, db_session):
+    """Both panes: Find and Reset are under Artwork, which is left out when it would be empty."""
+    _signup_and_login(client)
+    user = db_session.query(models.User).first()
+    entry = _add_game(db_session, user)
+    done = models.Completion(user_id=user.id, library_entry_id=entry.id, completed_at=datetime.date(2024, 1, 1))
+    db_session.add(done)
+    db_session.commit()
+    panes = (f"/library/entries/{entry.id}/detail", f"/completions/{done.id}/detail")
+
+    def artwork_menu(url):
+        found = re.search(r"</span>Artwork</a>\s*<ul[^>]*>(.*?)</ul>", client.get(url, headers={"HX-Request": "true"}).text, re.S)
+        return re.findall(r"(?:Find|Reset) [a-z ]+[a-z]", found[1]) if found else None
+
+    assert [artwork_menu(url) for url in panes] == [None, None]
+
+    db_session.add(
+        models.UserArtwork(user_id=user.id, entry_id=entry.id, artwork_type="logo", source="sgdb", url="https://example.com/l.png")
+    )
+    db_session.commit()
+    assert [artwork_menu(url) for url in panes] == [["Reset logo"]] * 2, "still there without a SteamGridDB key"
+
+    user.steamgriddb_api_key = "key"
+    db_session.commit()
+    find = ["Find vertical cover", "Find horizontal cover", "Find hero image", "Find logo"]
+    assert [artwork_menu(url) for url in panes] == [[*find, "Reset logo"]] * 2

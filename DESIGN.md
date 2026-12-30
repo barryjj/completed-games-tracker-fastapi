@@ -719,9 +719,13 @@ preview (keeping the sheet details and candidate footer) and puts the cover into
 import row (`cgtImportRowThumb`) instead of redrawing a library tile.
 
 ### More dropdown items (in order)
-Edit game → Refresh game metadata (Steam only) → Refresh IGDB metadata → Unlink IGDB →
-Find vertical/horizontal cover / hero / logo (SGDB, if key set) → Logo position (when a
-hero + logo exist) → Reset overrides → Delete
+Edit game → Log Completion (library pane, not on a collection) → Import games from IGDB / Put in a collection (library pane) → Refresh metadata
+(Steam only) → Refresh IGDB metadata → Unlink IGDB → Artwork › → Logo position › → Logo
+size › (when a hero + logo exist) → Hide (library pane) → Remove / Delete
+
+Artwork › holds Find vertical/horizontal cover / hero / logo (SGDB, if key set), then a Reset
+for each piece the user replaced. New artwork actions go in there, not in the main menu.
+Submenus are one level deep, never nested.
 
 ### Hero logo position
 `entry.logo_position` (nullable) anchors the logo overlay: `top-left` / `top-center` /
