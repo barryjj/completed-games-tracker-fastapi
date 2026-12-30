@@ -16,6 +16,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 
 from backend import igdb, importer, match_review, models, pages_collections, pages_common
+from backend import steamgriddb as sgdb
 from backend.test_pages import _signup_and_login
 
 STEAM_PC, LINUX, PS3, PS4, NES, FAMICOM, ARCADE = 6, 3, 9, 48, 18, 99, 52
@@ -961,3 +962,56 @@ def test_rows_without_a_wide_cover_keep_their_height(client, db_session, user):
     pane = client.get(f"/library/entries/{box.id}/detail").text
     assert f'<span class="cgt-list-row-thumb cgt-list-row-thumb--empty" data-thumb="{bare.id}">' in pane
     assert "Import from IGDB" not in pane and "Import games from IGDB</a>" in pane
+
+
+def test_games_in_a_collection_use_their_own_art(client, db_session, monkeypatch):
+    """Capcom Arcade Stadium's DLC and Castlevania Bloodlines showed their
+    collection's hero and logo, which also kept their own from being looked up."""
+    token = _signup_and_login(client)
+    user = db_session.query(models.User).filter_by(api_token=token).first()
+    user.steamgriddb_api_key = "key"
+
+    def add(title, appid=None, **game):
+        release = models.GameRelease(
+            game=models.Game(title=title, **game), platform="Steam", source="steam" if appid else "manual", external_id=appid
+        )
+        entry = models.UserLibraryEntry(user_id=user.id, release=release, import_source="manual")
+        db_session.add(entry)
+        db_session.flush()
+        return entry
+
+    box = add("Capcom Arcade Stadium", "1515950", is_collection=True)
+    for kind in ("hero", "cover_h"):
+        art = {"artwork_type": kind, "source": "steam", "url": f"https://steam/{kind}-of-the-box.jpg"}
+        db_session.add(models.GameArtwork(release_id=box.release_id, is_valid=True, **art))
+    strider = add("STRIDER", "1556710", is_dlc=True, parent_id=box.release.game_id)
+    strider.release.raw_data = {"igdb": {"year": 2021, "history": {"original": {"year": 1989}}}}
+    bloodlines = add("Castlevania: Bloodlines")
+    pack = add("Display Frames Set", "1556799", is_dlc=True, parent_id=box.release.game_id)
+    box.members.extend([strider, bloodlines])
+    db_session.commit()
+
+    def borrows(entry):
+        rows = client.get("/library?view_mode=list&type=all", headers={"HX-Request": "true"}).text
+        row = re.search(rf'<tr id="library-entry-{entry.id}".*?</tr>', rows, re.S)
+        pane = client.get(f"/library/entries/{entry.id}/detail?fresh_open=true").text
+        head = pane[: pane.index("cgt-detail-title")]
+        return "of-the-box" in head or "1515950/logo.png" in head, "auto-fetch-hero" in pane, bool(row and "of-the-box" in row[0])
+
+    assert borrows(strider)[:2] == borrows(bloodlines)[:2] == (False, True), "nothing borrowed, so it's looked up"
+    assert not borrows(bloodlines)[2]
+    assert borrows(pack)[:2] == (True, False), "plain DLC still has its base game's"
+
+    asked = []
+
+    def search(_key, term):
+        asked.append(term)
+        return [{"id": 1, "name": "Strider", "release_date": 1392681600}, {"id": 2, "name": "Strider", "release_date": 604800000}]
+
+    monkeypatch.setattr(sgdb, "search_games", search)
+    monkeypatch.setattr(sgdb, "lookup_by_steam_appid", lambda _key, appid: asked.append(appid))
+    monkeypatch.setattr(sgdb, "fetch_images_for_game", lambda _key, game, *_a, **_k: [{"url": f"https://sgdb/{game}.png"}])
+    assert sgdb.auto_fetch_hero(db_session, user, strider) == "https://sgdb/2.png", "the 1989 one"
+    assert "1556710" not in asked, "that app is a piece of the collection"
+    sgdb.auto_fetch_hero(db_session, user, pack)
+    assert "1556799" in asked

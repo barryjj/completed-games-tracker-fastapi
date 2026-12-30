@@ -183,7 +183,9 @@
       // The pane is drawn again: stay where they were in it.
       var at = document.querySelector(pane + ' .offcanvas-body');
       var top = at ? at.scrollTop : 0;
-      htmx.ajax('GET', '/library/entries/' + entryId + '/detail', { target: pane, swap: 'innerHTML' }).then(function () {
+      // Put in a collection: opened fresh, so the pane looks for art it no longer borrows.
+      var fresh = path === 'in-collections' && pane === '#library-detail-content' ? '?fresh_open=true' : '';
+      htmx.ajax('GET', '/library/entries/' + entryId + '/detail' + fresh, { target: pane, swap: 'innerHTML' }).then(function () {
         at = document.querySelector(pane + ' .offcanvas-body');
         if (at) at.scrollTop = top;
         findArt(done.new || []);

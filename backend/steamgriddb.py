@@ -63,7 +63,7 @@ def search_games(api_key: str, query: str) -> list[dict]:
     return resp.json().get("data") or []
 
 
-def find_game(api_key: str, title: str) -> dict | None:
+def find_game(api_key: str, title: str, year: int | None = None) -> dict | None:
     """The SGDB game for a title, first ladder term that finds one.
 
     For callers that only need the game. Anyone who needs ART should use
@@ -73,7 +73,7 @@ def find_game(api_key: str, title: str) -> dict | None:
     for term in titles.search_ladder(title):
         results = search_games(api_key, term)
         if results:
-            return results[0]
+            return _closest_by_year(results, year)
     return None
 
 
@@ -133,18 +133,36 @@ def find_game_art(api_key: str, title: str, image_type: str, page: int = 0, year
     return None, []
 
 
+def steam_appid(entry: models.UserLibraryEntry) -> str | None:
+    """The Steam app to look an entry's art up by. None for a DLC that is a game
+    in a collection: its app is a piece of the collection, so it's looked up as
+    the game it is, by name and year."""
+    release = entry.release
+    if release.source != "steam" or not release.external_id or (release.game.is_dlc and entry.collections):
+        return None
+    return release.external_id
+
+
+def first_year(entry: models.UserLibraryEntry) -> int | None:
+    """When a game in a collection first came out, to tell the 1989 Strider from
+    the 2014 one. None for any other entry."""
+    if not entry.collections:
+        return None
+    saved = (entry.release.raw_data or {}).get("igdb") or {}
+    return ((saved.get("history") or {}).get("original") or {}).get("year") or saved.get("year")
+
+
 def _find_art_for_entry(api_key: str, entry: models.UserLibraryEntry, image_type: str) -> tuple[dict | None, list[dict]]:
     """find_game_art for a library entry: a Steam entry tries its appid first
     (an identity, not a search), falling through to the title ladder only if
     that game has no art of this type either."""
-    release = entry.release
-    if release.source == "steam" and release.external_id:
-        game = lookup_by_steam_appid(api_key, release.external_id)
+    if appid := steam_appid(entry):
+        game = lookup_by_steam_appid(api_key, appid)
         if game:
             images = fetch_images_for_game(api_key, game["id"], image_type)
             if images:
                 return game, images
-    return find_game_art(api_key, release.game.display_title, image_type)
+    return find_game_art(api_key, entry.release.game.display_title, image_type, year=first_year(entry))
 
 
 def _find_sgdb_game_for_entry(api_key: str, entry: models.UserLibraryEntry) -> dict | None:
@@ -152,13 +170,11 @@ def _find_sgdb_game_for_entry(api_key: str, entry: models.UserLibraryEntry) -> d
     appid endpoint first (most reliable); other sources fall back to the
     title autocomplete and take the top hit. Returns None when nothing
     matches."""
-    release = entry.release
-    game = release.game
-    if release.source == "steam" and release.external_id:
-        sgdb_game = lookup_by_steam_appid(api_key, release.external_id)
+    if appid := steam_appid(entry):
+        sgdb_game = lookup_by_steam_appid(api_key, appid)
         if sgdb_game:
             return sgdb_game
-    return find_game(api_key, game.display_title)
+    return find_game(api_key, entry.release.game.display_title, first_year(entry))
 
 
 _GRID_PAGE_SIZE = 20
@@ -569,7 +585,7 @@ def bulk_fill_all_missing(
                 if not images:
                     # This game has no art of this type; a rung down the ladder
                     # may -- Sigma Plus has no covers, Sigma has six.
-                    _g, images = find_game_art(api_key, entry.release.game.display_title, t)
+                    _g, images = find_game_art(api_key, entry.release.game.display_title, t, year=first_year(entry))
                 top_url = images[0].get("url") if images else None
                 if not top_url:
                     per_type[t]["no_candidate"] += 1
